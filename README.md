@@ -1005,7 +1005,9 @@ SELECT
 
 If the script is more than 2 years old, it should be updated before being relied on. Offer to install the latest version before proceeding.
 
-Use the below steps as a starting point; adapt to the platform, workload, available permissions, and observed symptoms. Concisely report your findings, and include any steps you could not complete. Recommend changes with supporting evidence. The changes should include a simple T-SQL script that can be executed against the server or database. Do not modify anything as part of the check unless the user authorizes those changes.
+Use the below steps as a starting point; adapt to the platform, workload, available permissions, and observed symptoms. Concisely report your findings, and include any steps you could not complete. Recommend changes with supporting evidence. 
+
+When generating a report, whenever practical, include a standalone T-SQL script that can be executed to mitigate the issues found. Each suggested change should be prefixed with comments explaining why the change is being made, and should include an undo script. The changes should be first grouped together into changes that will require an outage, versus changes that can be done online, and should be ordered by most bang-for-the-buck improvements first. Do not execute the script, but merely prepare it for the user, and include enough details that the script can be copied into another LLM to be double-checked.
 
 ### How to Do an Overall Health Check
 
