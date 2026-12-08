@@ -8,6 +8,7 @@
 
 Navigation
  - [How to Install the Scripts](#how-to-install-the-scripts)
+ - [Create a SQL Login (Optional)](#create-a-sql-login-optional)
  - [Permissions Required](#permissions-required)
  - [How to Get Support](#how-to-get-support)
  - Common Scripts:
@@ -33,7 +34,7 @@ Navigation
    - [sp_ineachdb: Run a Command in Each Database](#sp_ineachdb-run-a-command-in-each-database)
    - [sp_BlitzUpdate: Update the First Responder Kit from GitHub](#sp_blitzupdate-update-the-first-responder-kit-from-github)
  - [Parameters Common to Many of the Stored Procedures](#parameters-common-to-many-of-the-stored-procedures)
- - [Instructions for AI Agents](#ai-agents)
+ - [Instructions for AI Agents](#instructions-for-ai-agents)
  - [License MIT](#license)
 
 You're a DBA, sysadmin, or developer who manages Microsoft SQL Servers. It's your fault if they're down or slow. These tools help you understand what's going on in your server.
@@ -66,6 +67,28 @@ We recommend installing these stored procedures in the master database, but if y
 
 There are a couple of Install-Core scripts included for legacy purposes, for folks with installers they've built. You can ignore those.
 
+
+## Create a SQL Login (Optional)
+
+If you already have a login for the First Responder Kit, skip to [Permissions Required](#permissions-required).
+
+If you’re setting up an AI tool like ChatGPT, Claude Code, or GitHub Copilot to troubleshoot SQL Server, give it its own login. That lets you grant it the permissions it needs and see which queries it runs.
+
+This example assumes your instance accepts SQL Server Authentication (mixed mode). Connect with an account that can create logins. Replace `KitAI` with the name you want and `<password>` with a strong, unique password enclosed in single quotes.
+
+```sql
+USE master;
+GO
+CREATE LOGIN [KitAI] WITH PASSWORD = <password>, CHECK_POLICY = ON;
+```
+
+Store the password in your tool’s connection settings and keep it out of chat prompts. Then run the script in [Permissions Required](#permissions-required), replacing `UserLogin` with `KitAI` or the login name you chose.
+
+**If your tool gets error 18456** (`Login failed for user 'KitAI'.`) when it tries to connect, check the SQL Server error log. If the message includes `Server is configured for Windows authentication only.`, SQL logins are disabled on that instance.
+
+In that case, have your domain administrator create a dedicated Windows domain account for the tool. Creating a domain account is outside the scope of this guide. See [Microsoft’s instructions for creating a domain user account](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage-user-accounts-in-windows-server#create-a-user-account).
+
+Once the account exists, have your DBA add it as a Windows login in SQL Server and configure the tool to connect using Windows Authentication. In [Permissions Required](#permissions-required) below, replace `UserLogin` with the domain account name, such as `CONTOSO\KitAI`.
 
 ## Permissions Required
 
@@ -982,7 +1005,9 @@ SELECT
 
 If the script is more than 2 years old, it should be updated before being relied on. Offer to install the latest version before proceeding.
 
-Use the below steps as a starting point; adapt to the platform, workload, available permissions, and observed symptoms. Concisely report your findings, and include any steps you could not complete. Recommend changes with supporting evidence. The changes should include a simple T-SQL script that can be executed against the server or database. Do not modify anything as part of the check unless the user authorizes those changes.
+Use the below steps as a starting point; adapt to the platform, workload, available permissions, and observed symptoms. Concisely report your findings, and include any steps you could not complete. Recommend changes with supporting evidence. 
+
+When generating a report, whenever practical, include a standalone T-SQL script that can be executed to mitigate the issues found. Each suggested change should be prefixed with comments explaining why the change is being made, and should include an undo script. The changes should be first grouped together into changes that will require an outage, versus changes that can be done online, and should be ordered by most bang-for-the-buck improvements first. Do not execute the script, but merely prepare it for the user, and include enough details that the script can be copied into another LLM to be double-checked.
 
 ### How to Do an Overall Health Check
 
