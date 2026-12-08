@@ -8,6 +8,7 @@
 
 Navigation
  - [How to Install the Scripts](#how-to-install-the-scripts)
+ - [Create a SQL Login (Optional)](#create-a-sql-login-optional)
  - [Permissions Required](#permissions-required)
  - [How to Get Support](#how-to-get-support)
  - Common Scripts:
@@ -66,6 +67,28 @@ We recommend installing these stored procedures in the master database, but if y
 
 There are a couple of Install-Core scripts included for legacy purposes, for folks with installers they've built. You can ignore those.
 
+
+## Create a SQL Login (Optional)
+
+If you already have a login for the First Responder Kit, skip to [Permissions Required](#permissions-required).
+
+If you’re setting up an AI tool like ChatGPT, Claude Code, or GitHub Copilot to troubleshoot SQL Server, give it its own login. That lets you grant it the permissions it needs and see which queries it runs.
+
+This example assumes your instance accepts SQL Server Authentication (mixed mode). Connect with an account that can create logins. Replace `KitAI` with the name you want and `<password>` with a strong, unique password enclosed in single quotes.
+
+```sql
+USE master;
+GO
+CREATE LOGIN [KitAI] WITH PASSWORD = <password>, CHECK_POLICY = ON;
+```
+
+Store the password in your tool’s connection settings and keep it out of chat prompts. Then run the script in [Permissions Required](#permissions-required), replacing `UserLogin` with `KitAI` or the login name you chose.
+
+**If your tool gets error 18456** (`Login failed for user 'KitAI'.`) when it tries to connect, check the SQL Server error log. If the message includes `Server is configured for Windows authentication only.`, SQL logins are disabled on that instance.
+
+In that case, have your domain administrator create a dedicated Windows domain account for the tool. Creating a domain account is outside the scope of this guide. See [Microsoft’s instructions for creating a domain user account](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage-user-accounts-in-windows-server#create-a-user-account).
+
+Once the account exists, have your DBA add it as a Windows login in SQL Server and configure the tool to connect using Windows Authentication. In [Permissions Required](#permissions-required) below, replace `UserLogin` with the domain account name, such as `CONTOSO\KitAI`.
 
 ## Permissions Required
 
