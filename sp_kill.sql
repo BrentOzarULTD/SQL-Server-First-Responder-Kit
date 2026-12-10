@@ -24,7 +24,8 @@ ALTER PROCEDURE dbo.sp_kill
 	@Version VARCHAR(30) = NULL OUTPUT,
 	@VersionDate DATETIME = NULL OUTPUT,
 	@VersionCheckMode BIT = 0,
-	@EmergencyMode TINYINT = NULL
+	@EmergencyMode TINYINT = NULL,
+	@LogOnlyRecommendationsOrKills BIT = 0
 WITH RECOMPILE
 AS
 BEGIN
@@ -133,6 +134,10 @@ Parameters:
 
   @OutputDatabaseName, @OutputSchemaName, @OutputTableName
     Optional 3-part name for persistent logging table. Will be ignored when @EmergencyMode > 0
+
+  @LogOnlyRecommendationsOrKills BIT = 0
+    1 = return and log only rows with KillRecommended = 1 in either execution mode.
+    Emergency mode still skips table logging.
 
   @Help BIT = 0
     Show this help text.
@@ -775,7 +780,8 @@ For more info, visit http://FirstResponderKit.org
 				start_time, last_request_start_time, last_request_end_time, command, sql_text,
 				sql_handle, plan_handle, query_plan, live_query_plan,
 				transaction_isolation_level, is_read_only, FreeProcCacheCommand
-			FROM #hitlist
+			FROM #hitlist'
+			+ CASE WHEN @LogOnlyRecommendationsOrKills = 1 THEN N' WHERE KillRecommended = 1' ELSE N'' END + N'
 			ORDER BY KillRecommended DESC, ISNULL(OrderByNum, 2147483647), session_id;';
 
 		EXEC(@StringToExecute);
@@ -932,6 +938,7 @@ For more info, visit http://FirstResponderKit.org
 		query_plan, live_query_plan,
 		transaction_isolation_level, is_read_only, FreeProcCacheCommand
 	FROM #hitlist
+	WHERE KillRecommended = 1 OR ISNULL(@LogOnlyRecommendationsOrKills, 0) = 0
 	ORDER BY KillRecommended DESC, ISNULL(OrderByNum, 2147483647), session_id;
 
 	/* Finish logging and returning results before surfacing actual KILL failures.
