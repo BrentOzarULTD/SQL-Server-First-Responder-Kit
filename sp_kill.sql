@@ -24,7 +24,8 @@ ALTER PROCEDURE dbo.sp_kill
 	@Version VARCHAR(30) = NULL OUTPUT,
 	@VersionDate DATETIME = NULL OUTPUT,
 	@VersionCheckMode BIT = 0,
-	@EmergencyMode TINYINT = NULL
+	@EmergencyMode TINYINT = NULL,
+	@LogOnlyRecommendationsOrKills BIT = 0
 WITH RECOMPILE
 AS
 BEGIN
@@ -134,6 +135,12 @@ Parameters:
   @OutputDatabaseName, @OutputSchemaName, @OutputTableName
     Optional 3-part name for persistent logging table. Will be ignored when @EmergencyMode > 0
 
+  @LogOnlyRecommendationsOrKills BIT = 0
+    1 = return and log only rows with KillRecommended = 1 in either execution mode.
+    This flag only controls output. With no targeting filters, preview returns zero rows,
+    but @ExecuteKills = ''Y'' targets every eligible session.
+    Emergency mode still skips table logging.
+
   @Help BIT = 0
     Show this help text.
 
@@ -165,6 +172,9 @@ Example usage:
   -- Kill sleeping sessions with open transactions older than 10 seconds:
   EXEC sp_kill @HasOpenTran = ''Y'', @SPIDState = ''S'',
     @RequestsOlderThanSeconds = 10, @ExecuteKills = ''Y'';
+
+  -- Preview only the sessions recommended for a specific application:
+  EXEC sp_kill @AppName = ''MyApplication'', @ExecuteKills = ''N'', @LogOnlyRecommendationsOrKills = 1;
 
   -- Just show what we would kill for a specific login, sorted by CPU:
   EXEC sp_kill @LoginName = ''DOMAIN\TroublesomeUser'', @OrderBy = ''cpu'';
@@ -227,6 +237,7 @@ For more info, visit http://FirstResponderKit.org
 	IF @HasOpenTran IS NOT NULL SET @ParametersUsed = @ParametersUsed + N', @HasOpenTran = ''' + REPLACE(@HasOpenTran, N'''', N'''''') + N'''';
 	IF @RequestsOlderThanSeconds IS NOT NULL SET @ParametersUsed = @ParametersUsed + N', @RequestsOlderThanSeconds = ' + CAST(@RequestsOlderThanSeconds AS NVARCHAR(10));
 	IF @EmergencyMode IS NOT NULL SET @ParametersUsed = @ParametersUsed + N', @EmergencyMode = ' + CAST(@EmergencyMode AS NVARCHAR(10));
+	IF @LogOnlyRecommendationsOrKills = 1 SET @ParametersUsed = @ParametersUsed + N', @LogOnlyRecommendationsOrKills = 1';
 
 	/*-------------------------------------------------------
 	  Section 3: Parameter Validation
@@ -775,7 +786,8 @@ For more info, visit http://FirstResponderKit.org
 				start_time, last_request_start_time, last_request_end_time, command, sql_text,
 				sql_handle, plan_handle, query_plan, live_query_plan,
 				transaction_isolation_level, is_read_only, FreeProcCacheCommand
-			FROM #hitlist
+			FROM #hitlist'
+			+ CASE WHEN @LogOnlyRecommendationsOrKills = 1 THEN N' WHERE KillRecommended = 1' ELSE N'' END + N'
 			ORDER BY KillRecommended DESC, ISNULL(OrderByNum, 2147483647), session_id;';
 
 		EXEC(@StringToExecute);
@@ -932,6 +944,7 @@ For more info, visit http://FirstResponderKit.org
 		query_plan, live_query_plan,
 		transaction_isolation_level, is_read_only, FreeProcCacheCommand
 	FROM #hitlist
+	WHERE KillRecommended = 1 OR ISNULL(@LogOnlyRecommendationsOrKills, 0) = 0
 	ORDER BY KillRecommended DESC, ISNULL(OrderByNum, 2147483647), session_id;
 
 	/* Finish logging and returning results before surfacing actual KILL failures.

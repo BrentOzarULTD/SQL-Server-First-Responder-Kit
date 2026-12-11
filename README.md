@@ -711,6 +711,12 @@ Safety features:
 Output table logging:
 
 * @OutputDatabaseName, @OutputSchemaName, @OutputTableName - pass all three to log results to a persistent table. The table is created automatically if it doesn't exist, and each run appends new rows. Includes who ran sp_kill, when, what parameters they used, what sessions were running, which ones were killed, and any errors.
+* `@LogOnlyRecommendationsOrKills = 1` limits the result set and log table to recommended sessions in either execution mode. This flag only controls output. With no targeting filters, preview returns zero rows, but `@ExecuteKills = 'Y'` targets every eligible session. To preview a specific application, run:
+
+    ```sql
+    EXEC dbo.sp_kill @AppName = 'MyApplication', @ExecuteKills = 'N',
+        @LogOnlyRecommendationsOrKills = 1;
+    ```
 
 [*Back to top*](#header1)
 
