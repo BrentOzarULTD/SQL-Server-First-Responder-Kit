@@ -413,6 +413,40 @@ END;
 IF @VictimSpid IS NULL
     THROW 51000, 'The dedicated sp_kill victim did not become ready.', 1;
 
+/* Initialize an empty log to use its schema for the returned rows. */
+EXEC dbo.sp_kill @ExecuteKills = 'N', @AppName = 'NoSuchApp-FRKSmokeTest',
+    @LogOnlyRecommendationsOrKills = 1, @OutputDatabaseName = N'FRKSmokeTest',
+    @OutputSchemaName = N'dbo', @OutputTableName = N'SpKillPreviewLog';
+
+/* UNION ALL keeps SELECT INTO from copying the log table's IDENTITY property. */
+SELECT TOP (0) * INTO #SpKillPreview FROM FRKSmokeTest.dbo.SpKillPreviewLog
+UNION ALL
+SELECT TOP (0) * FROM FRKSmokeTest.dbo.SpKillPreviewLog;
+
+INSERT INTO #SpKillPreview
+EXEC dbo.sp_kill @ExecuteKills = 'N', @SPID = @VictimSpid,
+    @LogOnlyRecommendationsOrKills = 1, @OutputDatabaseName = N'FRKSmokeTest',
+    @OutputSchemaName = N'dbo', @OutputTableName = N'SpKillPreviewLog';
+
+IF (SELECT COUNT(*) FROM #SpKillPreview) <> 1
+    OR NOT EXISTS (SELECT 1 FROM #SpKillPreview WHERE session_id = @VictimSpid)
+    THROW 51000, 'sp_kill filtered preview did not return only the dedicated SPID.', 1;
+
+IF (SELECT COUNT(*) FROM FRKSmokeTest.dbo.SpKillPreviewLog) <> 1
+    OR NOT EXISTS (SELECT 1 FROM FRKSmokeTest.dbo.SpKillPreviewLog
+                   WHERE session_id = @VictimSpid AND ParametersUsed LIKE N'%@LogOnlyRecommendationsOrKills = 1%')
+    THROW 51000, 'sp_kill filtered preview did not log only the dedicated SPID with the filter recorded.', 1;
+
+TRUNCATE TABLE #SpKillPreview;
+INSERT INTO #SpKillPreview
+EXEC dbo.sp_kill @ExecuteKills = 'N', @AppName = 'NoSuchApp-FRKSmokeTest',
+    @LogOnlyRecommendationsOrKills = 1, @OutputDatabaseName = N'FRKSmokeTest',
+    @OutputSchemaName = N'dbo', @OutputTableName = N'SpKillPreviewLog';
+
+IF EXISTS (SELECT 1 FROM #SpKillPreview)
+    OR (SELECT COUNT(*) FROM FRKSmokeTest.dbo.SpKillPreviewLog) <> 1
+    THROW 51000, 'sp_kill filtered preview with no matches returned or logged rows.', 1;
+
 EXEC dbo.sp_kill @ExecuteKills = 'Y', @SPID = @VictimSpid;
 
 SET @Attempts = 0;

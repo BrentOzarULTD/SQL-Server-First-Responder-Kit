@@ -137,6 +137,8 @@ Parameters:
 
   @LogOnlyRecommendationsOrKills BIT = 0
     1 = return and log only rows with KillRecommended = 1 in either execution mode.
+    This flag only controls output. With no targeting filters, preview returns zero rows,
+    but @ExecuteKills = ''Y'' targets every eligible session.
     Emergency mode still skips table logging.
 
   @Help BIT = 0
@@ -170,6 +172,9 @@ Example usage:
   -- Kill sleeping sessions with open transactions older than 10 seconds:
   EXEC sp_kill @HasOpenTran = ''Y'', @SPIDState = ''S'',
     @RequestsOlderThanSeconds = 10, @ExecuteKills = ''Y'';
+
+  -- Preview only the sessions recommended for a specific application:
+  EXEC sp_kill @AppName = ''MyApplication'', @ExecuteKills = ''N'', @LogOnlyRecommendationsOrKills = 1;
 
   -- Just show what we would kill for a specific login, sorted by CPU:
   EXEC sp_kill @LoginName = ''DOMAIN\TroublesomeUser'', @OrderBy = ''cpu'';
@@ -232,6 +237,7 @@ For more info, visit http://FirstResponderKit.org
 	IF @HasOpenTran IS NOT NULL SET @ParametersUsed = @ParametersUsed + N', @HasOpenTran = ''' + REPLACE(@HasOpenTran, N'''', N'''''') + N'''';
 	IF @RequestsOlderThanSeconds IS NOT NULL SET @ParametersUsed = @ParametersUsed + N', @RequestsOlderThanSeconds = ' + CAST(@RequestsOlderThanSeconds AS NVARCHAR(10));
 	IF @EmergencyMode IS NOT NULL SET @ParametersUsed = @ParametersUsed + N', @EmergencyMode = ' + CAST(@EmergencyMode AS NVARCHAR(10));
+	IF @LogOnlyRecommendationsOrKills = 1 SET @ParametersUsed = @ParametersUsed + N', @LogOnlyRecommendationsOrKills = 1';
 
 	/*-------------------------------------------------------
 	  Section 3: Parameter Validation
