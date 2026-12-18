@@ -1808,7 +1808,16 @@ BEGIN
             AND     request_status = N'GRANT'
             AND     request_owner_type = N'SHARED_TRANSACTION_WORKSPACE';
 
-           
+            /* Read dm_tran_locks once here rather than once per connection in the EXISTS below.
+               It can't seek on request_session_id, so the correlated version cost connections x locks. */
+            IF OBJECT_ID('tempdb..#BlitzFirstTmpLockingSession', 'U') IS NOT NULL
+				DROP TABLE #BlitzFirstTmpLockingSession;
+
+            SELECT DISTINCT request_session_id
+            INTO #BlitzFirstTmpLockingSession
+            FROM    sys.dm_tran_locks
+            WHERE NOT (resource_type = N'DATABASE' AND request_mode = N'S' AND request_status = N'GRANT' AND request_owner_type = N'SHARED_TRANSACTION_WORKSPACE');
+
             INSERT INTO #BlitzFirstResults (CheckID, Priority, FindingsGroup, Finding, URL, Details, HowToStopIt, StartTime, LoginName, NTUserName, ProgramName, HostName, DatabaseID, DatabaseName, QueryText, OpenTransactionCount)
             SELECT 8 AS CheckID,
                 50 AS Priority,
@@ -1832,8 +1841,7 @@ BEGIN
             WHERE s.status = 'sleeping'
             AND s.open_tran > 0
             AND s.last_batch < DATEADD(ss, -10, (CASE WHEN SERVERPROPERTY('EngineEdition') = 5 THEN SYSUTCDATETIME() ELSE SYSDATETIME() END))
-            AND EXISTS(SELECT * FROM sys.dm_tran_locks WHERE request_session_id = s.spid
-            AND NOT (resource_type = N'DATABASE' AND request_mode = N'S' AND request_status = N'GRANT' AND request_owner_type = N'SHARED_TRANSACTION_WORKSPACE'));
+            AND EXISTS(SELECT * FROM #BlitzFirstTmpLockingSession AS l WHERE l.request_session_id = s.spid);
 	END
 
     /*Query Problems - Clients using implicit transactions - CheckID 37 */
