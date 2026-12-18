@@ -707,14 +707,94 @@ SET @Sql += @NewLine
 RAISERROR('Getting BlitzCache info from %s',0,0,@FullOutputTableNameBlitzCache) WITH NOWAIT;
 
 IF (@Debug = 1)
-BEGIN 
-	PRINT SUBSTRING(@Sql, 0, 4000);
-	PRINT SUBSTRING(@Sql, 4000, 8000);
-	PRINT SUBSTRING(@Sql, 8000, 12000);
-	PRINT SUBSTRING(@Sql, 12000, 16000);
-	PRINT SUBSTRING(@Sql, 16000, 20000);
-	PRINT SUBSTRING(@Sql, 20000, 24000);
-	PRINT SUBSTRING(@Sql, 24000, 28000);
+	BEGIN 
+	-- PRINT is limited to 4,000 UTF-16 code units.
+	-- Process the entire statement, preferring existing line endings.
+	DECLARE @DynamicSQLPosition BIGINT = 1
+		,@DynamicSQLLength BIGINT = DATALENGTH(@Sql) / 2
+		,@DynamicSQLChunk NVARCHAR(MAX)
+		,@DynamicSQLChunkLength INT
+		,@DynamicSQLLastLF INT
+		,@DynamicSQLLastCR INT
+		,@DynamicSQLBreak INT
+		,@DynamicSQLConsume INT
+		,@DynamicSQLPrinted INT
+		,@DynamicSQLNext INT
+		,@DynamicSQLLast INT
+		,@DynamicSQLCRLF NCHAR(2) = NCHAR(13) + NCHAR(10);
+	
+	-- Use a non-SC binary collation for consistent UTF-16 code-unit positioning regardless of the database's default collation.
+	WHILE @DynamicSQLPosition <= @DynamicSQLLength
+	BEGIN
+		SET @DynamicSQLChunk = SUBSTRING(@Sql COLLATE Latin1_General_BIN2, @DynamicSQLPosition, 4000);
+		SET @DynamicSQLChunkLength = DATALENGTH(@DynamicSQLChunk) / 2;
+	
+		-- Avoid splitting UTF-16 surrogate pairs across PRINT boundaries.
+		IF @DynamicSQLPosition + @DynamicSQLChunkLength <= @DynamicSQLLength
+			AND UNICODE(RIGHT(@DynamicSQLChunk COLLATE Latin1_General_BIN2, 1)) BETWEEN 55296 AND 56319
+			AND UNICODE(SUBSTRING(@Sql COLLATE Latin1_General_BIN2, @DynamicSQLPosition + @DynamicSQLChunkLength, 1)) BETWEEN 56320 AND 57343
+		BEGIN
+			SET @DynamicSQLChunkLength -= 1;
+			SET @DynamicSQLChunk = LEFT(@DynamicSQLChunk COLLATE Latin1_General_BIN2, @DynamicSQLChunkLength);
+		END;
+	
+		SELECT @DynamicSQLPrinted = @DynamicSQLChunkLength
+			,@DynamicSQLConsume = @DynamicSQLChunkLength
+			,@DynamicSQLBreak = 0;
+	
+		SET @DynamicSQLNext = UNICODE(SUBSTRING(@Sql COLLATE Latin1_General_BIN2, @DynamicSQLPosition + @DynamicSQLChunkLength, 1));
+		SET @DynamicSQLLast = UNICODE(RIGHT(@DynamicSQLChunk COLLATE Latin1_General_BIN2, 1));
+	
+		-- Prefer existing CR, LF or CRLF boundaries to avoid splitting SQL tokens.
+		IF @DynamicSQLPosition + @DynamicSQLChunkLength <= @DynamicSQLLength
+			OR @DynamicSQLLast IN (10, 13)
+		BEGIN
+			IF @DynamicSQLNext IN (10, 13)
+				AND @DynamicSQLLast NOT IN (10, 13)
+				SET @DynamicSQLBreak = @DynamicSQLChunkLength + 1;
+			ELSE
+			BEGIN
+				SET @DynamicSQLLastLF = CHARINDEX(NCHAR(10), REVERSE(@DynamicSQLChunk COLLATE Latin1_General_BIN2));
+				SET @DynamicSQLLastCR = CHARINDEX(NCHAR(13), REVERSE(@DynamicSQLChunk COLLATE Latin1_General_BIN2));
+	
+				SELECT @DynamicSQLLastLF = CASE 
+						WHEN @DynamicSQLLastLF > 0
+							THEN @DynamicSQLChunkLength - @DynamicSQLLastLF + 1
+						ELSE 0
+						END
+					,@DynamicSQLLastCR = CASE 
+						WHEN @DynamicSQLLastCR > 0
+							THEN @DynamicSQLChunkLength - @DynamicSQLLastCR + 1
+						ELSE 0
+						END;
+	
+				SET @DynamicSQLBreak = CASE 
+						WHEN @DynamicSQLLastLF > @DynamicSQLLastCR
+							THEN @DynamicSQLLastLF
+						ELSE @DynamicSQLLastCR
+						END;
+			END;
+	
+			IF @DynamicSQLBreak > 0
+			BEGIN
+				SELECT @DynamicSQLPrinted = @DynamicSQLBreak - 1
+					,@DynamicSQLConsume = @DynamicSQLBreak;
+	
+				IF SUBSTRING(@Sql COLLATE Latin1_General_BIN2, @DynamicSQLPosition + @DynamicSQLBreak - 1, 2) = @DynamicSQLCRLF
+					SET @DynamicSQLConsume = @DynamicSQLBreak + 1;
+				ELSE IF @DynamicSQLBreak > 1
+					AND SUBSTRING(@Sql COLLATE Latin1_General_BIN2, @DynamicSQLPosition + @DynamicSQLBreak - 2, 2) = @DynamicSQLCRLF
+					SET @DynamicSQLPrinted = @DynamicSQLBreak - 2;
+			END;
+		END;
+	
+		-- Print the selected chunk and advance past any consumed line ending.
+		SET @DynamicSQLChunk = LEFT(@DynamicSQLChunk COLLATE Latin1_General_BIN2, @DynamicSQLPrinted);
+	
+		PRINT @DynamicSQLChunk;
+	
+		SET @DynamicSQLPosition += @DynamicSQLConsume;
+	END;
 END
 
 IF (OBJECT_ID(@FullOutputTableNameBlitzCache) IS NULL) 
