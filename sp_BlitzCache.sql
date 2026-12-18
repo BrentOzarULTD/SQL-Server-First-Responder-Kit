@@ -307,6 +307,99 @@ BEGIN
 	RETURN;
 END;
 
+-- Reuse the same line-aware Unicode PRINT logic at every dynamic SQL debug site.
+DECLARE @PrintDynamicSQL NVARCHAR(MAX);
+IF @Debug = 1
+    SET @PrintDynamicSQL = N'
+-- PRINT is limited to 4,000 UTF-16 code units.
+-- Process the entire statement, preferring existing line endings.
+DECLARE @DynamicSQLPosition BIGINT = 1
+	,@DynamicSQLLength BIGINT = DATALENGTH(@SqlToPrint) / 2
+	,@DynamicSQLChunk NVARCHAR(MAX)
+	,@DynamicSQLChunkLength INT
+	,@DynamicSQLLastLF INT
+	,@DynamicSQLLastCR INT
+	,@DynamicSQLBreak INT
+	,@DynamicSQLConsume INT
+	,@DynamicSQLPrinted INT
+	,@DynamicSQLNext INT
+	,@DynamicSQLLast INT
+	,@DynamicSQLCRLF NCHAR(2) = NCHAR(13) + NCHAR(10);
+
+-- Use a non-SC binary collation for consistent UTF-16 code-unit positioning regardless of the database''s default collation.
+WHILE @DynamicSQLPosition <= @DynamicSQLLength
+BEGIN
+	SET @DynamicSQLChunk = SUBSTRING(@SqlToPrint COLLATE Latin1_General_BIN2, @DynamicSQLPosition, 4000);
+	SET @DynamicSQLChunkLength = DATALENGTH(@DynamicSQLChunk) / 2;
+
+	-- Avoid splitting UTF-16 surrogate pairs across PRINT boundaries.
+	IF @DynamicSQLPosition + @DynamicSQLChunkLength <= @DynamicSQLLength
+		AND UNICODE(RIGHT(@DynamicSQLChunk COLLATE Latin1_General_BIN2, 1)) BETWEEN 55296 AND 56319
+		AND UNICODE(SUBSTRING(@SqlToPrint COLLATE Latin1_General_BIN2, @DynamicSQLPosition + @DynamicSQLChunkLength, 1)) BETWEEN 56320 AND 57343
+	BEGIN
+		SET @DynamicSQLChunkLength -= 1;
+		SET @DynamicSQLChunk = LEFT(@DynamicSQLChunk COLLATE Latin1_General_BIN2, @DynamicSQLChunkLength);
+	END;
+
+	SELECT @DynamicSQLPrinted = @DynamicSQLChunkLength
+		,@DynamicSQLConsume = @DynamicSQLChunkLength
+		,@DynamicSQLBreak = 0;
+
+	SET @DynamicSQLNext = UNICODE(SUBSTRING(@SqlToPrint COLLATE Latin1_General_BIN2, @DynamicSQLPosition + @DynamicSQLChunkLength, 1));
+	SET @DynamicSQLLast = UNICODE(RIGHT(@DynamicSQLChunk COLLATE Latin1_General_BIN2, 1));
+
+	-- Prefer existing CR, LF or CRLF boundaries to avoid splitting SQL tokens.
+	IF @DynamicSQLPosition + @DynamicSQLChunkLength <= @DynamicSQLLength
+		OR @DynamicSQLLast IN (10, 13)
+	BEGIN
+		IF @DynamicSQLNext IN (10, 13)
+			AND @DynamicSQLLast NOT IN (10, 13)
+			SET @DynamicSQLBreak = @DynamicSQLChunkLength + 1;
+		ELSE
+		BEGIN
+			SET @DynamicSQLLastLF = CHARINDEX(NCHAR(10), REVERSE(@DynamicSQLChunk COLLATE Latin1_General_BIN2));
+			SET @DynamicSQLLastCR = CHARINDEX(NCHAR(13), REVERSE(@DynamicSQLChunk COLLATE Latin1_General_BIN2));
+
+			SELECT @DynamicSQLLastLF = CASE 
+					WHEN @DynamicSQLLastLF > 0
+						THEN @DynamicSQLChunkLength - @DynamicSQLLastLF + 1
+					ELSE 0
+					END
+				,@DynamicSQLLastCR = CASE 
+					WHEN @DynamicSQLLastCR > 0
+						THEN @DynamicSQLChunkLength - @DynamicSQLLastCR + 1
+					ELSE 0
+					END;
+
+			SET @DynamicSQLBreak = CASE 
+					WHEN @DynamicSQLLastLF > @DynamicSQLLastCR
+						THEN @DynamicSQLLastLF
+					ELSE @DynamicSQLLastCR
+					END;
+		END;
+
+		IF @DynamicSQLBreak > 0
+		BEGIN
+			SELECT @DynamicSQLPrinted = @DynamicSQLBreak - 1
+				,@DynamicSQLConsume = @DynamicSQLBreak;
+
+			IF SUBSTRING(@SqlToPrint COLLATE Latin1_General_BIN2, @DynamicSQLPosition + @DynamicSQLBreak - 1, 2) = @DynamicSQLCRLF
+				SET @DynamicSQLConsume = @DynamicSQLBreak + 1;
+			ELSE IF @DynamicSQLBreak > 1
+				AND SUBSTRING(@SqlToPrint COLLATE Latin1_General_BIN2, @DynamicSQLPosition + @DynamicSQLBreak - 2, 2) = @DynamicSQLCRLF
+				SET @DynamicSQLPrinted = @DynamicSQLBreak - 2;
+		END;
+	END;
+
+	-- Print the selected chunk and advance past any consumed line ending.
+	SET @DynamicSQLChunk = LEFT(@DynamicSQLChunk COLLATE Latin1_General_BIN2, @DynamicSQLPrinted);
+
+	PRINT @DynamicSQLChunk;
+
+	SET @DynamicSQLPosition += @DynamicSQLConsume;
+END;
+';
+
 DECLARE @nl NVARCHAR(2) = NCHAR(13) + NCHAR(10) ;
 	
 IF @Help = 1 
@@ -2689,16 +2782,7 @@ SELECT @sql = REPLACE(@sql, '#sortable#', @sort);
 IF @Debug = 1
     BEGIN
 		PRINT N'Printing dynamic SQL stored in @sql: ';
-        PRINT SUBSTRING(@sql, 1, 4000);
-        PRINT SUBSTRING(@sql, 4001, 4000);
-        PRINT SUBSTRING(@sql, 8001, 4000);
-        PRINT SUBSTRING(@sql, 12001, 4000);
-        PRINT SUBSTRING(@sql, 16001, 4000);
-        PRINT SUBSTRING(@sql, 20001, 4000);
-        PRINT SUBSTRING(@sql, 24001, 4000);
-        PRINT SUBSTRING(@sql, 28001, 4000);
-        PRINT SUBSTRING(@sql, 32001, 4000);
-        PRINT SUBSTRING(@sql, 36001, 4000);
+        EXEC sys.sp_executesql @PrintDynamicSQL, N'@SqlToPrint NVARCHAR(MAX)', @SqlToPrint = @sql;
     END;
 
 RAISERROR(N'Creating temp tables for results and warnings.', 0, 1) WITH NOWAIT;
@@ -6094,16 +6178,7 @@ BEGIN
 	IF @Debug = 1
 	BEGIN
 		RAISERROR('Printing @sql, the dynamic SQL we generated:', 0, 1) WITH NOWAIT;
-	    PRINT SUBSTRING(@sql, 0, 4000);
-	    PRINT SUBSTRING(@sql, 4000, 8000);
-	    PRINT SUBSTRING(@sql, 8000, 12000);
-	    PRINT SUBSTRING(@sql, 12000, 16000);
-	    PRINT SUBSTRING(@sql, 16000, 20000);
-	    PRINT SUBSTRING(@sql, 20000, 24000);
-	    PRINT SUBSTRING(@sql, 24000, 28000);
-	    PRINT SUBSTRING(@sql, 28000, 32000);
-	    PRINT SUBSTRING(@sql, 32000, 36000);
-	    PRINT SUBSTRING(@sql, 36000, 40000);
+	    EXEC sys.sp_executesql @PrintDynamicSQL, N'@SqlToPrint NVARCHAR(MAX)', @SqlToPrint = @sql;
 	END;
 
     EXEC sp_executesql @sql, N'@Top INT, @min_duration INT, @min_back INT, @MinimumExecutionCount INT', @Top, @DurationFilter_i, @MinutesBack, @MinimumExecutionCount;
@@ -6362,16 +6437,7 @@ SET @sql += N' OPTION (RECOMPILE) ; ';
 
 IF @Debug = 1
     BEGIN
-        PRINT SUBSTRING(@sql, 1, 4000);
-        PRINT SUBSTRING(@sql, 4001, 4000);
-        PRINT SUBSTRING(@sql, 8001, 4000);
-        PRINT SUBSTRING(@sql, 12001, 4000);
-        PRINT SUBSTRING(@sql, 16001, 4000);
-        PRINT SUBSTRING(@sql, 20001, 4000);
-        PRINT SUBSTRING(@sql, 24001, 4000);
-        PRINT SUBSTRING(@sql, 28001, 4000);
-        PRINT SUBSTRING(@sql, 32001, 4000);
-        PRINT SUBSTRING(@sql, 36001, 4000);
+        EXEC sys.sp_executesql @PrintDynamicSQL, N'@SqlToPrint NVARCHAR(MAX)', @SqlToPrint = @sql;
     END;
 IF(@OutputType <> 'NONE')
 BEGIN 
@@ -8112,16 +8178,7 @@ END;
 
 					IF @Debug = 1
 						BEGIN
-						    PRINT SUBSTRING(@AllSortSql, 0, 4000);
-						    PRINT SUBSTRING(@AllSortSql, 4000, 8000);
-						    PRINT SUBSTRING(@AllSortSql, 8000, 12000);
-						    PRINT SUBSTRING(@AllSortSql, 12000, 16000);
-						    PRINT SUBSTRING(@AllSortSql, 16000, 20000);
-						    PRINT SUBSTRING(@AllSortSql, 20000, 24000);
-						    PRINT SUBSTRING(@AllSortSql, 24000, 28000);
-						    PRINT SUBSTRING(@AllSortSql, 28000, 32000);
-						    PRINT SUBSTRING(@AllSortSql, 32000, 36000);
-						    PRINT SUBSTRING(@AllSortSql, 36000, 40000);
+						    EXEC sys.sp_executesql @PrintDynamicSQL, N'@SqlToPrint NVARCHAR(MAX)', @SqlToPrint = @AllSortSql;
 						END;
 
 					EXEC sys.sp_executesql @stmt = @AllSortSql, @params = N'@i_DatabaseName NVARCHAR(128), @i_Top INT, @i_SkipAnalysis BIT, @i_OutputDatabaseName NVARCHAR(258), @i_OutputSchemaName NVARCHAR(258), @i_OutputTableName NVARCHAR(258), @i_CheckDateOverride DATETIMEOFFSET, @i_MinutesBack INT ', 
@@ -8333,16 +8390,7 @@ END ';
 					
                     IF @Debug = 1
                     BEGIN
-                        PRINT SUBSTRING(@StringToExecute, 0, 4000);
-                        PRINT SUBSTRING(@StringToExecute, 4000, 8000);
-                        PRINT SUBSTRING(@StringToExecute, 8000, 12000);
-                        PRINT SUBSTRING(@StringToExecute, 12000, 16000);
-                        PRINT SUBSTRING(@StringToExecute, 16000, 20000);
-                        PRINT SUBSTRING(@StringToExecute, 20000, 24000);
-                        PRINT SUBSTRING(@StringToExecute, 24000, 28000);
-                        PRINT SUBSTRING(@StringToExecute, 28000, 32000);
-                        PRINT SUBSTRING(@StringToExecute, 32000, 36000);
-                        PRINT SUBSTRING(@StringToExecute, 36000, 40000);
+                        EXEC sys.sp_executesql @PrintDynamicSQL, N'@SqlToPrint NVARCHAR(MAX)', @SqlToPrint = @StringToExecute;
                     END;
                     EXEC(N'EXEC(N'''+@StringToExecute+''') AT ' + @OutputServerName);
                 END;
@@ -8350,16 +8398,7 @@ END ';
                 BEGIN
                     IF @Debug = 1
                     BEGIN
-                        PRINT SUBSTRING(@StringToExecute, 0, 4000);
-                        PRINT SUBSTRING(@StringToExecute, 4000, 8000);
-                        PRINT SUBSTRING(@StringToExecute, 8000, 12000);
-                        PRINT SUBSTRING(@StringToExecute, 12000, 16000);
-                        PRINT SUBSTRING(@StringToExecute, 16000, 20000);
-                        PRINT SUBSTRING(@StringToExecute, 20000, 24000);
-                        PRINT SUBSTRING(@StringToExecute, 24000, 28000);
-                        PRINT SUBSTRING(@StringToExecute, 28000, 32000);
-                        PRINT SUBSTRING(@StringToExecute, 32000, 36000);
-                        PRINT SUBSTRING(@StringToExecute, 36000, 40000);
+                        EXEC sys.sp_executesql @PrintDynamicSQL, N'@SqlToPrint NVARCHAR(MAX)', @SqlToPrint = @StringToExecute;
                     END;
 					EXEC(@StringToExecute);
                 END;
@@ -8530,16 +8569,7 @@ END ';
                     
                     IF @Debug = 1
                     BEGIN
-                        PRINT SUBSTRING(@StringToExecute,     1, 4000);
-                        PRINT SUBSTRING(@StringToExecute,  4001, 4000);
-                        PRINT SUBSTRING(@StringToExecute,  8001, 4000);
-                        PRINT SUBSTRING(@StringToExecute, 12001, 4000);
-                        PRINT SUBSTRING(@StringToExecute, 16001, 4000);
-                        PRINT SUBSTRING(@StringToExecute, 20001, 4000);
-                        PRINT SUBSTRING(@StringToExecute, 24001, 4000);
-                        PRINT SUBSTRING(@StringToExecute, 28001, 4000);
-                        PRINT SUBSTRING(@StringToExecute, 32001, 4000);
-                        PRINT SUBSTRING(@StringToExecute, 36001, 4000);
+                        EXEC sys.sp_executesql @PrintDynamicSQL, N'@SqlToPrint NVARCHAR(MAX)', @SqlToPrint = @StringToExecute;
                     END;
 
                     EXEC sp_executesql @StringToExecute, N'@Top INT, @min_duration INT, @min_back INT, @CheckDateOverride DATETIMEOFFSET, @MinimumExecutionCount INT', @Top, @DurationFilter_i, @MinutesBack, @CheckDateOverride, @MinimumExecutionCount;
@@ -8598,16 +8628,7 @@ END ';
                     
                     IF @Debug = 1
                     BEGIN
-                        PRINT SUBSTRING(@StringToExecute, 0, 4000);
-                        PRINT SUBSTRING(@StringToExecute, 4000, 8000);
-                        PRINT SUBSTRING(@StringToExecute, 8000, 12000);
-                        PRINT SUBSTRING(@StringToExecute, 12000, 16000);
-                        PRINT SUBSTRING(@StringToExecute, 16000, 20000);
-                        PRINT SUBSTRING(@StringToExecute, 20000, 24000);
-                        PRINT SUBSTRING(@StringToExecute, 24000, 28000);
-                        PRINT SUBSTRING(@StringToExecute, 28000, 32000);
-                        PRINT SUBSTRING(@StringToExecute, 32000, 36000);
-                        PRINT SUBSTRING(@StringToExecute, 36000, 40000);
+                        EXEC sys.sp_executesql @PrintDynamicSQL, N'@SqlToPrint NVARCHAR(MAX)', @SqlToPrint = @StringToExecute;
                     END;
 
                     EXEC sp_executesql @StringToExecute, N'@Top INT, @min_duration INT, @min_back INT, @CheckDateOverride DATETIMEOFFSET, @MinimumExecutionCount INT', @Top, @DurationFilter_i, @MinutesBack, @CheckDateOverride, @MinimumExecutionCount;
@@ -8759,17 +8780,7 @@ END ';
                         
                         IF @Debug = 1
                         BEGIN
-                            PRINT SUBSTRING(@StringToExecute, 0, 4000);
-                            PRINT SUBSTRING(@StringToExecute, 4000, 8000);
-                            PRINT SUBSTRING(@StringToExecute, 8000, 12000);
-                            PRINT SUBSTRING(@StringToExecute, 12000, 16000);
-                            PRINT SUBSTRING(@StringToExecute, 16000, 20000);
-                            PRINT SUBSTRING(@StringToExecute, 20000, 24000);
-                            PRINT SUBSTRING(@StringToExecute, 24000, 28000);
-                            PRINT SUBSTRING(@StringToExecute, 28000, 32000);
-                            PRINT SUBSTRING(@StringToExecute, 32000, 36000);
-                            PRINT SUBSTRING(@StringToExecute, 36000, 40000);
-                            PRINT SUBSTRING(@StringToExecute, 34000, 40000);
+                            EXEC sys.sp_executesql @PrintDynamicSQL, N'@SqlToPrint NVARCHAR(MAX)', @SqlToPrint = @StringToExecute;
                         END;
                     EXEC sp_executesql @StringToExecute, N'@Top INT, @min_duration INT, @min_back INT, @CheckDateOverride DATETIMEOFFSET, @MinimumExecutionCount INT', @Top, @DurationFilter_i, @MinutesBack, @CheckDateOverride, @MinimumExecutionCount;
 				END;
