@@ -3579,7 +3579,7 @@ SELECT
                     N' ADD CONSTRAINT ' +
                     QUOTENAME(index_name) + 
                     N' PRIMARY KEY ' + 
-                    CASE WHEN index_id=1 THEN N'CLUSTERED (' ELSE N'(' END +
+                    CASE WHEN index_id=1 THEN N'CLUSTERED (' ELSE N'NONCLUSTERED (' END +
                     key_column_names_with_sort_order_no_types + N' )' 
 				WHEN is_unique_constraint = 1 AND is_primary_key = 0
 				THEN
