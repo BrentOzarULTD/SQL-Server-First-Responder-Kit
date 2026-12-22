@@ -67,7 +67,7 @@ BEGIN
 
         @EndDate: The date you want to stop searching on, defaults to current date
 
-        @ObjectName: If you want to filter to a specific able.
+        @ObjectName: If you want to filter to a specific table.
                      The object name has to be fully qualified ''Database.Schema.Table''
 
         @StoredProcName: If you want to search for a single stored proc
@@ -105,7 +105,11 @@ BEGIN
         @TargetTimestampColumnName: The name of the datetime column for filtering by date range (optional)
 
         /*Output options*/
-        @SkipExecutionPlans: Set to 1 to skip the execution plans result set and return only the findings rollup
+        @SkipExecutionPlans: Set to 1 to skip the execution plans result set. The deadlocks and the findings rollup are still returned
+
+        @VictimsOnly: Set to 1 to show only deadlock victims in the first result set
+
+        @ExportToExcel: Set to 1 to return plain text instead of XML columns, for pasting into a spreadsheet
 
 
     To learn more, visit http://FirstResponderKit.org where you can download new
@@ -3790,7 +3794,7 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
         (
             -1,
             N'sp_BlitzLock version ' + CONVERT(nvarchar(10), @Version),
-            N'Results for ' + CONVERT(nvarchar(10), @StartDate, 23) + N' through ' + CONVERT(nvarchar(10), @EndDate, 23),
+            N'Results for ' + CONVERT(nvarchar(10), ISNULL(@StartDate, DATEADD(DAY, -7, SYSDATETIME())), 23) + N' through ' + CONVERT(nvarchar(10), ISNULL(@EndDate, SYSDATETIME()), 23),
             N'http://FirstResponderKit.org/',
             N'To get help or add your own contributions to the SQL Server First Responder Kit, join us at http://FirstResponderKit.org.'
         );
@@ -4497,7 +4501,7 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
                     executions_per_second =
                         ISNULL
                         (
-                            deqs.execution_count /
+                            deqs.execution_count * 1. /
                                 NULLIF
                                 (
                                     DATEDIFF
