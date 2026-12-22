@@ -713,7 +713,8 @@ SELECT @StringToExecute = N' CASE WHEN YEAR(s.last_request_start_time) = 1900 TH
 			       qmg.query_cost ,
 			       s.status ,
 					CASE
-						WHEN s.status <> ''sleeping'' THEN COALESCE(wt.wait_info, RTRIM(blocked.lastwaittype) + '' ('' + CONVERT(VARCHAR(10), blocked.waittime) + '')'' ) 
+						/* blocked can also match when this session is the blocker. Then the wait belongs to the other session. */
+						WHEN s.status <> ''sleeping'' THEN COALESCE(wt.wait_info, CASE WHEN s.session_id = blocked.session_id THEN RTRIM(blocked.lastwaittype) + '' ('' + CONVERT(VARCHAR(10), blocked.waittime) + '')'' END )
 						ELSE NULL
 					END AS wait_info ,
 					r.wait_resource ,'
