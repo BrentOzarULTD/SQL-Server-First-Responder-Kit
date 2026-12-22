@@ -1612,9 +1612,10 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
             q.spid,
             q.database_id,
             database_name =
-                ISNULL
+                COALESCE
                 (
                     DB_NAME(q.database_id),
+                    NULLIF(q.current_database_name, N''),
                     N'UNKNOWN'
                 ),
             q.current_database_name,
@@ -1685,7 +1686,7 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
                 id = ca.dp.value('@id', 'nvarchar(256)'),
                 spid = ca.dp.value('@spid', 'smallint'),
                 database_id = ca.dp.value('@currentdb', 'bigint'),
-                current_database_name = ca.dp.value('@currentdbname', 'nvarchar(256)'),
+                current_database_name = NULLIF(ca.dp.value('@currentdbname', 'nvarchar(256)'), N''),
                 priority = ca.dp.value('@priority', 'smallint'),
                 log_used = ca.dp.value('@logused', 'bigint'),
                 wait_resource = ca.dp.value('@waitresource', 'nvarchar(256)'),
@@ -2109,6 +2110,19 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
 
         SET @d = CONVERT(varchar(40), GETDATE(), 109);
         RAISERROR('Finished at %s', 0, 1, @d) WITH NOWAIT;
+
+        /*Dropped databases: locks only carry the database id, so take the name from a process that was in that database*/
+        UPDATE
+            dow
+        SET
+            dow.database_name = dp.current_database_name
+        FROM #deadlock_owner_waiter AS dow
+        JOIN #deadlock_process AS dp
+          ON  dp.event_date = dow.event_date
+          AND dp.database_id = dow.database_id
+        WHERE DB_NAME(dow.database_id) IS NULL
+        AND   dp.current_database_name <> N''
+        OPTION(RECOMPILE);
 
         /*Add some nonsense*/
         ALTER TABLE
