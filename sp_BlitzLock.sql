@@ -4294,17 +4294,26 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
                 ' + CASE @ExportToExcel
                          WHEN 1
                          THEN N'
-                query = dr.query_string,
+                query =
+                    REPLACE(REPLACE(
+                        dr.query_string,
+                    NCHAR(13), N'' ''), NCHAR(10), N'' ''),
                 object_names =
-                    REPLACE(
-                    REPLACE(
-                        CONVERT
+                    STUFF
+                    (
                         (
-                            nvarchar(MAX),
-                            dr.object_names
-                        ) COLLATE Latin1_General_BIN2,
-                    ''<object>'', ''''),
-                    ''</object>'', ''''),'
+                            SELECT
+                                N'', '' + o.c.value(''.'', ''nvarchar(1024)'')
+                            FROM dr.object_names.nodes(''/object'') AS o(c)
+                            WHERE o.c.value(''.'', ''nvarchar(1024)'') <> N''''
+                            FOR XML
+                                PATH(N''''),
+                                TYPE
+                        ).value(''.'', ''nvarchar(MAX)''),
+                        1,
+                        2,
+                        N''''
+                    ),'
                          ELSE N'query = dr.query_xml,
                 dr.object_names,'
                     END + N'
@@ -4351,15 +4360,14 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
                         WHEN 1
                         THEN N'
                 deadlock_graph =
-                    REPLACE(REPLACE(
-                    REPLACE(REPLACE(
+                    REPLACE(REPLACE(REPLACE(REPLACE(
                         CONVERT
                         (
                             nvarchar(MAX),
                             dr.deadlock_graph
                         ) COLLATE Latin1_General_BIN2,
-                    ''NCHAR(10)'', ''''), ''NCHAR(13)'', ''''),
-                    ''CHAR(10)'', ''''), ''CHAR(13)'', '''')'
+                    NCHAR(13), N'' ''), NCHAR(10), N'' ''),
+                    N''&#x0D;'', N'' ''), N''&#x0A;'', N'' '')'
                         ELSE N'
                 dr.deadlock_graph'
                    END + N'
