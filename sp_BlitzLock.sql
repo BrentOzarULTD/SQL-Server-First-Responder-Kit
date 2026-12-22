@@ -1669,7 +1669,9 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
             proc_name = ca.dp.value('@procname', 'nvarchar(1024)'),
             sql_handle = ca.dp.value('@sqlhandle', 'nvarchar(131)'),
             stmtstart = ca.dp.value('@stmtstart', 'int'),
-            stmtend = ca.dp.value('@stmtend', 'int')
+            stmtend = ca.dp.value('@stmtend', 'int'),
+            /*1 = the innermost frame, which is the statement that was running*/
+            frame_number = ca.dp.value('let $f := . return count(../frame[. << $f]) + 1', 'int')
         INTO #deadlock_stack
         FROM #deadlock_process AS dp
         CROSS APPLY dp.process_xml.nodes('//executionStack/frame') AS ca(dp)
@@ -3589,7 +3591,7 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
                             ds.id,
                             ds.event_date
                         ORDER BY
-                            ds.stmtstart
+                            ds.frame_number
                     )
             FROM #deadlock_stack AS ds
             WHERE ds.sql_handle <> N'0x'
