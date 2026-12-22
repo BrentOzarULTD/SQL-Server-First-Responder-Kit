@@ -939,7 +939,7 @@ IF (@MinElapsedSeconds + @MinCPUTime + @MinLogicalReads + @MinPhysicalReads + @M
 	IF @MinLogicalReads > 0
 		SET @StringToExecute += N' OR COALESCE(r.logical_reads, s.logical_reads,0) >= ' + CAST(@MinLogicalReads AS NVARCHAR(20));
 	IF @MinPhysicalReads > 0
-		SET @StringToExecute += N' OR COALESCE(s.reads,0) >= ' + CAST(@MinPhysicalReads AS NVARCHAR(20));
+		SET @StringToExecute += N' OR COALESCE(r.reads, s.reads,0) >= ' + CAST(@MinPhysicalReads AS NVARCHAR(20));
 	IF @MinWrites > 0
 		SET @StringToExecute += N' OR COALESCE(r.writes, s.writes,0) >= ' + CAST(@MinWrites AS NVARCHAR(20));
 	IF @MinTempdbMB > 0
