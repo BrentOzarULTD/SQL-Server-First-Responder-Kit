@@ -1421,13 +1421,13 @@ BEGIN
 					1 AS Pass,
 					CASE @Seconds WHEN 0 THEN @StartSampleTime ELSE SYSDATETIMEOFFSET() END AS SampleTime,
 					owt.wait_type,
-					CASE @Seconds WHEN 0 THEN 0 ELSE SUM(owt.wait_duration_ms) OVER (PARTITION BY owt.wait_type, owt.session_id)
-						 - CASE WHEN @Seconds = 0 THEN 0 ELSE (@Seconds * 1000) END END AS sum_wait_time_ms,
+					CASE @Seconds WHEN 0 THEN 0 ELSE MAX(owt.wait_duration_ms) - (@Seconds * 1000) END AS sum_wait_time_ms,
 					0 AS sum_signal_wait_time_ms,
 					0 AS sum_waiting_tasks
 				FROM    sys.dm_os_waiting_tasks owt
 				WHERE owt.session_id > 50
 				AND owt.wait_duration_ms >= CASE @Seconds WHEN 0 THEN 0 ELSE @Seconds * 1000 END
+				GROUP BY owt.waiting_task_address, owt.wait_type /* One row per task: the DMV can list a task several times */
 			UNION ALL
 			SELECT
 				   1 AS Pass,
@@ -2907,13 +2907,13 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
 					2 AS Pass,
 					SYSDATETIMEOFFSET() AS SampleTime,
 					owt.wait_type,
-					SUM(owt.wait_duration_ms) OVER (PARTITION BY owt.wait_type, owt.session_id)
-						 - CASE WHEN @Seconds = 0 THEN 0 ELSE (@Seconds * 1000) END AS sum_wait_time_ms,
+					MAX(owt.wait_duration_ms) - (@Seconds * 1000) AS sum_wait_time_ms,
 					0 AS sum_signal_wait_time_ms,
 					CASE @Seconds WHEN 0 THEN 0 ELSE 1 END AS sum_waiting_tasks
 				FROM    sys.dm_os_waiting_tasks owt
 				WHERE owt.session_id > 50
 				AND owt.wait_duration_ms >= CASE @Seconds WHEN 0 THEN 0 ELSE @Seconds * 1000 END
+				GROUP BY owt.waiting_task_address, owt.wait_type /* One row per task: the DMV can list a task several times */
 			UNION ALL
 			SELECT
 				   2 AS Pass,
