@@ -287,7 +287,7 @@ BEGIN
     BEGIN
 		IF OBJECT_ID('master.dbo.sp_BlitzWho') IS NULL AND OBJECT_ID('dbo.sp_BlitzWho') IS NULL
 		BEGIN
-			PRINT N'sp_BlitzWho is not installed in the current database_files.  You can get a copy from http://FirstResponderKit.org';
+			PRINT N'sp_BlitzWho is not installed in master or the current database.  You can get a copy from http://FirstResponderKit.org';
 		END;
 		ELSE
 		BEGIN
@@ -524,21 +524,16 @@ BEGIN
 		revision AS PARSENAME(CONVERT(VARCHAR(32), version), 1)
 	);
 
-    IF OBJECT_ID('tempdb..##WaitCategories') IS NULL
-		BEGIN
-			/* We reuse this one by default rather than recreate it every time. */
-			CREATE TABLE ##WaitCategories
-			(
-				WaitType NVARCHAR(60) PRIMARY KEY CLUSTERED,
-				WaitCategory NVARCHAR(128) NOT NULL,
-				Ignorable BIT DEFAULT 0
-			);
-		END; /* IF OBJECT_ID('tempdb..##WaitCategories') IS NULL */
+    /* A local table with a proc-specific name: a global one vanishes when its creator disconnects,
+       and a generic name could collide with a table the caller already has. */
+	CREATE TABLE #BlitzFirstWaitCategories
+	(
+		WaitType NVARCHAR(60) PRIMARY KEY CLUSTERED,
+		WaitCategory NVARCHAR(128) NOT NULL,
+		Ignorable BIT DEFAULT 0
+	);
 
-	IF 527 > (SELECT COALESCE(SUM(1),0) FROM ##WaitCategories)
-		BEGIN
-		    TRUNCATE TABLE ##WaitCategories;
-			INSERT INTO ##WaitCategories(WaitType, WaitCategory, Ignorable)
+			INSERT INTO #BlitzFirstWaitCategories(WaitType, WaitCategory, Ignorable)
 			VALUES ('ASYNC_IO_COMPLETION','Other Disk IO',0),
 			       ('ASYNC_NETWORK_IO','Network IO',0),
 			       ('BACKUPIO','Other Disk IO',0),
@@ -579,6 +574,8 @@ BEGIN
 			       ('CMEMTHREAD','Memory',0),
 			       ('CXPACKET','Parallelism',0),
 			       ('CXCONSUMER','Parallelism',0),
+			       ('CXSYNC_CONSUMER','Parallelism',0),
+			       ('CXSYNC_PORT','Parallelism',0),
 			       ('DBMIRROR_DBM_EVENT','Mirroring',1),
 			       ('DBMIRROR_DBM_MUTEX','Mirroring',1),
 			       ('DBMIRROR_EVENTS_QUEUE','Mirroring',1),
@@ -1067,7 +1064,6 @@ BEGIN
 			       ('XE_DISPATCHER_WAIT','Idle',1),
 			       ('XE_LIVE_TARGET_TVF','Other',1),
 			       ('XE_TIMER_EVENT','Idle',1);
-		END; /* IF SELECT SUM(1) FROM ##WaitCategories <> 527 */
 
 
 
@@ -1197,7 +1193,7 @@ BEGIN
 				SET @StringToExecute = N'INSERT INTO #QueryStats ([sql_handle], Pass, SampleTime, statement_start_offset, statement_end_offset, plan_generation_num, plan_handle, execution_count, total_worker_time, total_physical_reads, total_logical_writes, total_logical_reads, total_clr_time, total_elapsed_time, creation_time, query_hash, query_plan_hash, Points)
 											SELECT [sql_handle], 1 AS Pass, SYSDATETIMEOFFSET(), statement_start_offset, statement_end_offset, plan_generation_num, plan_handle, execution_count, total_worker_time, total_physical_reads, total_logical_writes, total_logical_reads, total_clr_time, total_elapsed_time, creation_time, NULL AS query_hash, NULL AS query_plan_hash, 0
 											FROM sys.dm_exec_query_stats qs
-											WHERE qs.last_execution_time >= (DATEADD(ss, -10, SYSDATETIMEOFFSET()));';
+											WHERE qs.last_execution_time >= (DATEADD(ss, -10, CASE WHEN SERVERPROPERTY(''EngineEdition'') = 5 THEN GETUTCDATE() ELSE GETDATE() END));';
 				END;
 			ELSE
 				BEGIN
@@ -1206,7 +1202,7 @@ BEGIN
 											FROM sys.dm_exec_query_stats qs
 												CROSS APPLY sys.dm_exec_plan_attributes(qs.plan_handle) AS attr
 												INNER JOIN #FilterPlansByDatabase dbs ON CAST(attr.value AS INT) = dbs.DatabaseID
-											WHERE qs.last_execution_time >= (DATEADD(ss, -10, SYSDATETIMEOFFSET()))
+											WHERE qs.last_execution_time >= (DATEADD(ss, -10, CASE WHEN SERVERPROPERTY(''EngineEdition'') = 5 THEN GETUTCDATE() ELSE GETDATE() END))
 												AND attr.attribute = ''dbid'';';
 				END;
 			END;
@@ -1217,7 +1213,7 @@ BEGIN
 				SET @StringToExecute = N'INSERT INTO #QueryStats ([sql_handle], Pass, SampleTime, statement_start_offset, statement_end_offset, plan_generation_num, plan_handle, execution_count, total_worker_time, total_physical_reads, total_logical_writes, total_logical_reads, total_clr_time, total_elapsed_time, creation_time, query_hash, query_plan_hash, Points)
 											SELECT [sql_handle], 1 AS Pass, SYSDATETIMEOFFSET(), statement_start_offset, statement_end_offset, plan_generation_num, plan_handle, execution_count, total_worker_time, total_physical_reads, total_logical_writes, total_logical_reads, total_clr_time, total_elapsed_time, creation_time, query_hash, query_plan_hash, 0
 											FROM sys.dm_exec_query_stats qs
-											WHERE qs.last_execution_time >= (DATEADD(ss, -10, SYSDATETIMEOFFSET()));';
+											WHERE qs.last_execution_time >= (DATEADD(ss, -10, CASE WHEN SERVERPROPERTY(''EngineEdition'') = 5 THEN GETUTCDATE() ELSE GETDATE() END));';
 				END;
 			ELSE
 				BEGIN
@@ -1226,7 +1222,7 @@ BEGIN
 											FROM sys.dm_exec_query_stats qs
 											CROSS APPLY sys.dm_exec_plan_attributes(qs.plan_handle) AS attr
 											INNER JOIN #FilterPlansByDatabase dbs ON CAST(attr.value AS INT) = dbs.DatabaseID
-											WHERE qs.last_execution_time >= (DATEADD(ss, -10, SYSDATETIMEOFFSET()))
+											WHERE qs.last_execution_time >= (DATEADD(ss, -10, CASE WHEN SERVERPROPERTY(''EngineEdition'') = 5 THEN GETUTCDATE() ELSE GETDATE() END))
 												AND attr.attribute = ''dbid'';';
 				END;
 			END;
@@ -1387,7 +1383,18 @@ BEGIN
                    ('SQL Server 2017 XTP Transaction Log','Log records written/sec',NULL),
                    ('SQL Server 2017 XTP Transactions','Transactions aborted by user/sec',NULL),
                    ('SQL Server 2017 XTP Transactions','Transactions aborted/sec',NULL),
-                   ('SQL Server 2017 XTP Transactions','Transactions created/sec',NULL);
+                   ('SQL Server 2017 XTP Transactions','Transactions created/sec',NULL),
+                   ('SQL Server 2022 XTP Cursors','Expired rows removed/sec',NULL),
+                   ('SQL Server 2022 XTP Cursors','Expired rows touched/sec',NULL),
+                   ('SQL Server 2022 XTP Garbage Collection','Rows processed/sec',NULL),
+                   ('SQL Server 2022 XTP IO Governor','Io Issued/sec',NULL),
+                   ('SQL Server 2022 XTP Phantom Processor','Phantom expired rows touched/sec',NULL),
+                   ('SQL Server 2022 XTP Phantom Processor','Phantom rows touched/sec',NULL),
+                   ('SQL Server 2022 XTP Transaction Log','Log bytes written/sec',NULL),
+                   ('SQL Server 2022 XTP Transaction Log','Log records written/sec',NULL),
+                   ('SQL Server 2022 XTP Transactions','Transactions aborted by user/sec',NULL),
+                   ('SQL Server 2022 XTP Transactions','Transactions aborted/sec',NULL),
+                   ('SQL Server 2022 XTP Transactions','Transactions created/sec',NULL);
         END;
 
 
@@ -1421,13 +1428,13 @@ BEGIN
 					1 AS Pass,
 					CASE @Seconds WHEN 0 THEN @StartSampleTime ELSE SYSDATETIMEOFFSET() END AS SampleTime,
 					owt.wait_type,
-					CASE @Seconds WHEN 0 THEN 0 ELSE SUM(owt.wait_duration_ms) OVER (PARTITION BY owt.wait_type, owt.session_id)
-						 - CASE WHEN @Seconds = 0 THEN 0 ELSE (@Seconds * 1000) END END AS sum_wait_time_ms,
+					CASE @Seconds WHEN 0 THEN 0 ELSE MAX(owt.wait_duration_ms) - (@Seconds * 1000) END AS sum_wait_time_ms,
 					0 AS sum_signal_wait_time_ms,
 					0 AS sum_waiting_tasks
 				FROM    sys.dm_os_waiting_tasks owt
 				WHERE owt.session_id > 50
 				AND owt.wait_duration_ms >= CASE @Seconds WHEN 0 THEN 0 ELSE @Seconds * 1000 END
+				GROUP BY owt.waiting_task_address, owt.wait_type /* One row per task: the DMV can list a task several times */
 			UNION ALL
 			SELECT
 				   1 AS Pass,
@@ -1447,7 +1454,7 @@ BEGIN
 		   WHERE NOT EXISTS 
 		   (
                 SELECT *
-				FROM ##WaitCategories AS wc
+				FROM #BlitzFirstWaitCategories AS wc
 				WHERE wc.WaitType = x.wait_type
 				AND wc.Ignorable = 1
 		   )
@@ -1518,10 +1525,11 @@ BEGIN
 	CREATE TABLE #TempdbOperationalStats (object_id BIGINT PRIMARY KEY CLUSTERED,
 		forwarded_fetch_count BIGINT);
 	INSERT INTO #TempdbOperationalStats (object_id, forwarded_fetch_count)
-		SELECT object_id, forwarded_fetch_count
+		SELECT object_id, SUM(forwarded_fetch_count)
 		FROM tempdb.sys.dm_db_index_operational_stats(DB_ID('tempdb'), NULL, NULL, NULL) os
 	WHERE os.database_id = DB_ID('tempdb')
-		AND os.forwarded_fetch_count > 100;
+	GROUP BY object_id
+	HAVING SUM(forwarded_fetch_count) > 100;
 
 
 	/* If they want to run sp_BlitzWho and export to table, go for it. */
@@ -1639,6 +1647,7 @@ BEGIN
             AND CAST(t.text AS NVARCHAR(4000)) NOT LIKE '%dm_db_index_physical_stats%'
             AND CAST(t.text AS NVARCHAR(4000)) NOT LIKE '%ALTER INDEX%'
             AND CAST(t.text AS NVARCHAR(4000)) NOT LIKE '%fileproperty%'
+            AND r.command NOT IN ('DbccSpaceReclaim', 'DbccFilesCompact', 'DbccLOBCompact') /* Shrinks, not corruption checks */
             AND r.database_id NOT IN (SELECT database_id FROM #ReadableDBs);
 	END
 
@@ -1745,23 +1754,27 @@ BEGIN
                 (SELECT TOP 1 query_plan FROM sys.dm_exec_query_plan(r.plan_handle)) AS QueryPlan,
                 COALESCE((SELECT TOP 1 [text] FROM sys.dm_exec_sql_text(r.sql_handle)),
                     (SELECT TOP 1 [text] FROM master..sysprocesses spBlocker CROSS APPLY sys.dm_exec_sql_text(spBlocker.sql_handle) WHERE spBlocker.spid = tBlocked.blocking_session_id)) AS QueryText,
-                r.start_time AS StartTime,
+                COALESCE(r.start_time, s.last_request_start_time) AS StartTime,
                 s.login_name AS LoginName,
                 s.nt_user_name AS NTUserName,
                 s.[program_name] AS ProgramName,
                 s.[host_name] AS HostName,
-                r.[database_id] AS DatabaseID,
-                DB_NAME(r.database_id) AS DatabaseName,
+                COALESCE(r.database_id, s.database_id) AS DatabaseID,
+                DB_NAME(COALESCE(r.database_id, s.database_id)) AS DatabaseName,
                 0 AS OpenTransactionCount,
                 r.query_hash
-            FROM sys.dm_os_waiting_tasks tBlocked
+            FROM (SELECT DISTINCT blocking_session_id FROM sys.dm_os_waiting_tasks WHERE wait_type LIKE ''LCK%'' AND wait_duration_ms > 30000) tBlocked
 	        INNER JOIN sys.dm_exec_sessions s ON tBlocked.blocking_session_id = s.session_id
-            LEFT OUTER JOIN sys.dm_exec_requests r ON s.session_id = r.session_id
-            INNER JOIN sys.dm_exec_connections c ON s.session_id = c.session_id
-            WHERE tBlocked.wait_type LIKE ''LCK%'' AND tBlocked.wait_duration_ms > 30000
+            /* A MARS session can run several requests at once, so report only its oldest one: */
+            OUTER APPLY (SELECT TOP (1) req.start_time, req.sql_handle, req.plan_handle, req.database_id, req.query_hash
+                FROM sys.dm_exec_requests req
+                WHERE req.session_id = s.session_id
+                ORDER BY req.start_time, req.request_id) r
+            /* EXISTS rather than a join, because a MARS session can also have several connections: */
+            WHERE EXISTS(SELECT * FROM sys.dm_exec_connections c WHERE c.session_id = s.session_id)
               /* And the blocking session ID is not blocked by anyone else: */
               AND NOT EXISTS(SELECT * FROM sys.dm_os_waiting_tasks tBlocking WHERE s.session_id = tBlocking.session_id AND tBlocking.session_id <> tBlocking.blocking_session_id AND tBlocking.blocking_session_id IS NOT NULL)
-			  AND r.database_id NOT IN (SELECT database_id FROM #ReadableDBs);';
+			  AND COALESCE(r.database_id, s.database_id) NOT IN (SELECT database_id FROM #ReadableDBs);';
 		EXECUTE sp_executesql @StringToExecute;
     END;
 	
@@ -1900,7 +1913,7 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
 			RAISERROR('Running CheckID 9',10,1) WITH NOWAIT;
 		END
 
-		IF EXISTS (SELECT * FROM sys.dm_exec_requests WHERE total_elapsed_time > 5000 AND request_id > 0)
+		IF EXISTS (SELECT * FROM sys.dm_exec_requests WHERE total_elapsed_time > 5000 AND session_id > 50)
             INSERT INTO #BlitzFirstResults (CheckID, Priority, FindingsGroup, Finding, URL, Details, HowToStopIt, StartTime, LoginName, NTUserName, ProgramName, HostName, DatabaseID, DatabaseName, QueryText, QueryHash)
             SELECT 9 AS CheckID,
                 1 AS Priority,
@@ -1988,14 +2001,14 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
         'Server Performance' AS FindingGroup,
         'Too Much Free Memory' AS Finding,
         'https://www.brentozar.com/go/freememory' AS URL,
-		CAST((CAST(cFree.cntr_value AS BIGINT) / 1024 / 1024 ) AS NVARCHAR(100)) + N'GB of free memory inside SQL Server''s buffer pool,' + @LineFeed + ' which is ' + CAST((CAST(cTotal.cntr_value AS BIGINT) / 1024 / 1024) AS NVARCHAR(100)) + N'GB. You would think lots of free memory would be good, but check out the URL for more information.' AS Details,
+		CAST((CAST(cFree.cntr_value AS BIGINT) / 1024 / 1024 ) AS NVARCHAR(100)) + N'GB of free memory inside SQL Server''s buffer pool,' + @LineFeed + ' out of ' + CAST((CAST(cTotal.cntr_value AS BIGINT) / 1024 / 1024) AS NVARCHAR(100)) + N'GB total. You would think lots of free memory would be good, but check out the URL for more information.' AS Details,
         'Run sp_BlitzCache @SortOrder = ''memory grant'' to find queries with huge memory grants and tune them.' AS HowToStopIt
 		FROM sys.dm_os_performance_counters cFree
 		INNER JOIN sys.dm_os_performance_counters cTotal ON cTotal.object_name LIKE N'%Memory Manager%'
 			AND cTotal.counter_name = N'Total Server Memory (KB)                                                                                                        '
 		WHERE cFree.object_name LIKE N'%Memory Manager%'
 			AND cFree.counter_name = N'Free Memory (KB)                                                                                                                '
-			AND CAST(cFree.cntr_value AS BIGINT) > 20480000000
+			AND CAST(cFree.cntr_value AS BIGINT) > 20971520 /* 20GB, in KB */
 			AND CAST(cTotal.cntr_value AS BIGINT) * .3 <= CAST(cFree.cntr_value AS BIGINT)
             AND CAST(SERVERPROPERTY('edition') AS VARCHAR(100)) NOT LIKE '%Standard%';
 
@@ -2091,7 +2104,7 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
 	END
 
 	DECLARE @MaxWorkspace BIGINT
-	SET @MaxWorkspace = (SELECT CAST(cntr_value AS BIGINT)/1024 FROM #PerfmonStats WHERE counter_name = N'Maximum Workspace Memory (KB)')
+	SET @MaxWorkspace = (SELECT TOP 1 CAST(cntr_value AS BIGINT)/1024 FROM sys.dm_os_performance_counters WHERE object_name LIKE N'%Memory Manager%' AND counter_name = N'Maximum Workspace Memory (KB)')
 	
 	IF (@MaxWorkspace IS NULL
 	    OR @MaxWorkspace = 0)
@@ -2208,7 +2221,7 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
                        ON r.session_id = s.session_id
                    WHERE s.host_name IS NOT NULL
                    AND r.total_elapsed_time > 5000
-                   AND r.request_id > 0 )
+                   AND r.session_id > 50 )
 			BEGIN
 
                    SET @StringToExecute = N'
@@ -2375,13 +2388,13 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
                    SELECT 43 AS CheckID,
                           100 AS Priority,
                           ''Query Performance'' AS FindingsGroup,
-                          ''Queries with 10000x skewed parallelism'' AS Findings,
+                          ''Queries with skewed parallelism'' AS Findings,
                           ''https://www.brentozar.com/go/skewedup'' AS URL,
                           ''The query on SPID '' 
                               + RTRIM(p.session_id) 
                               + '' has been running for ''
                               + RTRIM(r.total_elapsed_time / 1000)
-                              + '' seconds,  with a parallel threads doing uneven work.'' AS Details,
+                              + '' seconds, with parallel threads doing uneven work.'' AS Details,
                           ''No quick fix here: time to dig into the actual execution plan. '' AS HowToStopIt,
                           r.start_time,
                           s.login_name,
@@ -2578,7 +2591,7 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
                                     '    CROSS APPLY sys.dm_db_stats_properties(stat.object_id, stat.stats_id) AS sp  ' + @LineFeed +
                                     '    WHERE sp.last_updated > DATEADD(MI, -15, (CASE WHEN SERVERPROPERTY(''EngineEdition'') = 5 THEN GETUTCDATE() ELSE GETDATE() END))' + @LineFeed +
                                     '    AND obj.is_ms_shipped = 0' + @LineFeed +
-                                    '    AND ''[?]'' <> ''[tempdb]'';' + @LineFeed +
+                                    '    AND DB_NAME() <> N''tempdb'';' + @LineFeed +
                                     'END TRY' + @LineFeed +
                                     'BEGIN CATCH' + @LineFeed +
                                     '    IF (ERROR_NUMBER() = 1222)' + @LineFeed +
@@ -2607,9 +2620,20 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
 			IF SERVERPROPERTY('EngineEdition') <> 5 /*SERVERPROPERTY('Edition') <> 'SQL Azure'*/
 			BEGIN
 				BEGIN TRY
-					/* Avoid binding this SQL Server-only dependency on Azure SQL DB. */
-					DECLARE @ForEachDatabase sysname = N'sp_MSforeachdb';
-					EXEC @ForEachDatabase @StringToExecute;
+					/* Loop ourselves because sp_MSforeachdb breaks on database names containing ] */
+					DECLARE @StatsDatabaseName sysname, @StatsStringToExecute NVARCHAR(MAX);
+					DECLARE stats_databases CURSOR LOCAL STATIC FORWARD_ONLY READ_ONLY FOR
+						SELECT name FROM sys.databases WHERE state = 0 AND HAS_DBACCESS(name) = 1;
+					OPEN stats_databases;
+					FETCH NEXT FROM stats_databases INTO @StatsDatabaseName;
+					WHILE @@FETCH_STATUS = 0
+					BEGIN
+						SET @StatsStringToExecute = REPLACE(@StringToExecute, N'USE [?];', N'USE ' + QUOTENAME(@StatsDatabaseName) + N';');
+						EXEC sys.sp_executesql @StatsStringToExecute;
+						FETCH NEXT FROM stats_databases INTO @StatsDatabaseName;
+					END;
+					CLOSE stats_databases;
+					DEALLOCATE stats_databases;
 				END TRY
 				BEGIN CATCH
 					IF (ERROR_NUMBER() = 1222)
@@ -2679,13 +2703,7 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
 	END
 	IF CAST(SERVERPROPERTY('edition') AS VARCHAR(100)) LIKE '%64%' AND SERVERPROPERTY('EngineEdition') <> 5
 		BEGIN
-		IF @logical_processors <= 4
-			SET @max_worker_threads = 512;
-		ELSE IF @logical_processors > 64 AND 
-			((@v = 13 AND @build >= 5026) OR @v >= 14)
-			SET @max_worker_threads = 512 + ((@logical_processors - 4) * 32)
-		ELSE
-			SET @max_worker_threads = 512 + ((@logical_processors - 4) * 16)
+		SELECT @max_worker_threads = max_workers_count FROM sys.dm_os_sys_info;
 
 		IF @max_worker_threads > 0
 			BEGIN
@@ -2907,13 +2925,13 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
 					2 AS Pass,
 					SYSDATETIMEOFFSET() AS SampleTime,
 					owt.wait_type,
-					SUM(owt.wait_duration_ms) OVER (PARTITION BY owt.wait_type, owt.session_id)
-						 - CASE WHEN @Seconds = 0 THEN 0 ELSE (@Seconds * 1000) END AS sum_wait_time_ms,
+					MAX(owt.wait_duration_ms) - (@Seconds * 1000) AS sum_wait_time_ms,
 					0 AS sum_signal_wait_time_ms,
 					CASE @Seconds WHEN 0 THEN 0 ELSE 1 END AS sum_waiting_tasks
 				FROM    sys.dm_os_waiting_tasks owt
 				WHERE owt.session_id > 50
 				AND owt.wait_duration_ms >= CASE @Seconds WHEN 0 THEN 0 ELSE @Seconds * 1000 END
+				GROUP BY owt.waiting_task_address, owt.wait_type /* One row per task: the DMV can list a task several times */
 			UNION ALL
 			SELECT
 				   2 AS Pass,
@@ -2933,7 +2951,7 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
 		   WHERE NOT EXISTS 
 		   (
                 SELECT *
-				FROM ##WaitCategories AS wc
+				FROM #BlitzFirstWaitCategories AS wc
 				WHERE wc.WaitType = x.wait_type
 				AND wc.Ignorable = 1
 		   )
@@ -3035,7 +3053,7 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
 
             INSERT INTO #BlitzFirstResults (CheckID, Priority, FindingsGroup, Finding, URL, Details)
             VALUES (18, 210, 'Query Stats', 'Plan Cache Analysis Skipped', 'https://www.brentozar.com/go/topqueries',
-                'Due to excessive load, the plan cache analysis was skipped. To override this, use @ExpertMode = 1.');
+                'Due to excessive load, the plan cache analysis was skipped.');
 
         END;
     ELSE IF @CheckProcedureCache = 1
@@ -3347,7 +3365,7 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
         100 AS Priority,
         'Query Problems' AS FindingGroup,
         'Deadlocks' AS Finding,
-        ' https://www.brentozar.com/go/deadlocks' AS URL,
+        'https://www.brentozar.com/go/deadlocks' AS URL,
         'Number of deadlocks during the sample: ' + CAST(ps.value_delta AS NVARCHAR(20)) + @LineFeed
             + 'Determined by sampling Perfmon counter ' + ps.object_name + ' - ' + ps.counter_name + @LineFeed AS Details,
         'Check sp_BlitzLock to find which indexes and queries to tune.'  AS HowToStopIt
@@ -3494,12 +3512,14 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
 				ELSE ''a temp table '' + OBJECT_NAME(os.object_id)
 				END AS Details,
 			''Look through your source code to find the object creating these objects, and tune the creation and population to reduce fetches. See the URL for details.'' AS HowToStopIt
-		FROM tempdb.sys.dm_db_index_operational_stats(DB_ID(''tempdb''), NULL, NULL, NULL) os
+		FROM (SELECT database_id, object_id, SUM(forwarded_fetch_count) AS forwarded_fetch_count
+				FROM tempdb.sys.dm_db_index_operational_stats(DB_ID(''tempdb''), NULL, NULL, NULL)
+				GROUP BY database_id, object_id) os
 			LEFT OUTER JOIN #TempdbOperationalStats os_prior ON os.object_id = os_prior.object_id
 				AND os.forwarded_fetch_count > os_prior.forwarded_fetch_count
 		WHERE os.database_id = DB_ID(''tempdb'')
 			AND os.forwarded_fetch_count - COALESCE(os_prior.forwarded_fetch_count,0) > 100
-		ORDER BY os.forwarded_fetch_count DESC;'
+		ORDER BY os.forwarded_fetch_count - COALESCE(os_prior.forwarded_fetch_count,0) DESC;'
 
 		EXECUTE sp_executesql @StringToExecute;
 		END
@@ -3520,7 +3540,7 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
             + 'This can happen for a few reasons: ' + @LineFeed
             + 'Memory-Optimized TempDB, or ' + @LineFeed
             + 'transactional workloads that constantly insert/delete data in In-Memory OLTP tables, or ' + @LineFeed
-            + 'memory pressure (causing In-Memory OLTP to shrink its footprint) or' AS Details,
+            + 'memory pressure (causing In-Memory OLTP to shrink its footprint)' AS Details,
         'Sadly, you cannot choose when garbage collection occurs. This is one of the many gotchas of Hekaton. Learn more: http://nedotter.com/archive/2016/04/row-version-lifecycle-for-in-memory-oltp/' AS HowToStopIt
     FROM #PerfmonStats ps
         INNER JOIN #PerfmonStats psComp ON psComp.Pass = 2 AND psComp.object_name LIKE '%XTP Garbage Collection' AND psComp.counter_name = 'Rows processed/sec' AND psComp.value_delta > 100
@@ -3586,19 +3606,19 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
 	END
 
     INSERT INTO #BlitzFirstResults (CheckID, Priority, FindingsGroup, Finding, URL, Details, HowToStopIt)
-    SELECT 32 AS CheckID,
+    SELECT 33 AS CheckID,
         100 AS Priority,
         'Query Problems' AS FindingGroup,
         'Suboptimal Plans/Sec High' AS Finding,
         'https://www.brentozar.com/go/suboptimal/' AS URL,
-        CAST(ps.value_delta AS NVARCHAR(50)) + ' plans reported in the ' + CAST(ps.instance_name AS NVARCHAR(100)) + ' workload group (from Workload GroupStats:Suboptimal plans/sec counter)'  + @LineFeed 
+        CAST(ps.value_delta AS NVARCHAR(50)) + ' plans reported in the ' + CAST(ps.instance_name AS NVARCHAR(100)) + ' workload group (from Workload Group Stats:Suboptimal plans/sec counter)'  + @LineFeed 
             + 'Even if you are not using Resource Governor, it still tracks information about user queries, memory grants, etc.' AS Details,
         'Check out sp_BlitzCache to get more information about recent queries, or try sp_BlitzWho to see currently running queries.' AS HowToStopIt
     FROM #PerfmonStats ps
-        INNER JOIN #PerfmonStats psComp ON psComp.Pass = 2 AND psComp.object_name = @ServiceName + ':Workload GroupStats' AND psComp.counter_name = 'Suboptimal plans/sec' AND psComp.value_delta > 100
     WHERE ps.Pass = 2
-        AND ps.object_name = @ServiceName + ':Workload GroupStats' 
+        AND ps.object_name = @ServiceName + ':Workload Group Stats'
         AND ps.counter_name = 'Suboptimal plans/sec'
+        AND ps.value_delta > 100
         AND ps.value_delta > (10 * @Seconds); /* Ignore servers sitting idle */
 
     /* Azure Performance - Database is Maxed Out - CheckID 41 */
@@ -3704,7 +3724,7 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
             SELECT CAST(SUM((wNow.wait_time_ms - COALESCE(wBase.wait_time_ms, 0)) / 1000.0) AS DECIMAL(18,1)) AS NonIdleWaitSeconds
             FROM #WaitStats wNow
             LEFT OUTER JOIN #WaitStats wBase ON wNow.wait_type = wBase.wait_type AND wNow.SampleTime > wBase.SampleTime
-            LEFT OUTER JOIN ##WaitCategories wc ON wc.WaitType = wNow.wait_type
+            LEFT OUTER JOIN #BlitzFirstWaitCategories wc ON wc.WaitType = wNow.wait_type
             WHERE wNow.Pass = 2
                 AND (wc.WaitCategory IS NULL OR wc.WaitCategory <> 'Idle')
         ),
@@ -3938,6 +3958,32 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
             ) AS ShreddedCpuXml
         ) AS OsCpu;
 
+		/* Highlight if non SQL processes are using >25% CPU - CheckID 28 */
+		IF (@Debug = 1)
+		BEGIN
+			RAISERROR('Running CheckID 28',10,1) WITH NOWAIT;
+		END
+
+		INSERT INTO #BlitzFirstResults (CheckID, Priority, FindingsGroup, Finding, Details, DetailsInt, URL)
+	    SELECT 28,	50,	'Server Performance', 'High CPU Utilization - Not SQL', CONVERT(NVARCHAR(100),100 - (y.SQLUsage + y.SystemIdle)) + N'% - Other Processes (not SQL Server) are using this much CPU. This may impact on the performance of your SQL Server instance', 100 - (y.SQLUsage + y.SystemIdle), 'https://www.brentozar.com/go/cpu'
+            FROM (
+                SELECT record,
+                    record.value('(./Record/SchedulerMonitorEvent/SystemHealth/SystemIdle)[1]', 'int') AS SystemIdle
+					,record.value('(./Record/SchedulerMonitorEvent/SystemHealth/ProcessUtilization)[1]', 'int') AS SQLUsage
+                FROM (
+                    SELECT TOP 1 CONVERT(XML, record) AS record
+                    FROM sys.dm_os_ring_buffers
+                    WHERE ring_buffer_type = N'RING_BUFFER_SCHEDULER_MONITOR'
+                    AND record LIKE '%<SystemHealth>%'
+                    ORDER BY timestamp DESC) AS rb
+            ) AS y
+            WHERE 100 - (y.SQLUsage + y.SystemIdle) >= 25
+            /* SystemIdle is always 0 on Linux, as described earlier.
+            We therefore cannot distinguish between a totally idle Linux server and
+            a Linux server where SQL Server is being crushed by other CPU-heavy processes.
+            We therefore disable this check on Linux. */
+            AND @is_windows_operating_system = 1;
+
 	END; /* IF @Seconds >= 30 */
 
     /* Server Performance - TempDB Over Half Full - CheckID 55 */
@@ -4100,11 +4146,20 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
 		RAISERROR('Calling sp_BlitzCache',10,1) WITH NOWAIT;
 
 
+        /* A copy in this database wins over master's, so only check master's parameters when there's no local one.
+           Dynamic SQL because Azure SQL DB doesn't allow the three-part name. */
+        DECLARE @MasterBlitzCacheParameters INT = 0;
+        IF OBJECT_ID('master.dbo.sp_BlitzCache') IS NOT NULL
+            AND NOT EXISTS (SELECT * FROM sys.objects WHERE name = 'sp_BlitzCache')
+            EXEC sys.sp_executesql N'SELECT @c = COUNT(*) FROM master.sys.parameters WHERE object_id = OBJECT_ID(N''master.dbo.sp_BlitzCache'') AND name IN (N''@MinutesBack'', N''@CheckDateOverride'');',
+                N'@c INT OUTPUT', @c = @MasterBlitzCacheParameters OUTPUT;
+
         /* If they have an newer version of sp_BlitzCache that supports @MinutesBack and @CheckDateOverride */
         IF EXISTS (SELECT * FROM sys.objects o 
                         INNER JOIN sys.parameters pMB ON o.object_id = pMB.object_id AND pMB.name = '@MinutesBack'
                         INNER JOIN sys.parameters pCDO ON o.object_id = pCDO.object_id AND pCDO.name = '@CheckDateOverride'
                         WHERE o.name = 'sp_BlitzCache')
+            OR @MasterBlitzCacheParameters = 2
             BEGIN
                 /* Get the most recent sp_BlitzCache execution before this one - don't use sp_BlitzFirst because user logs are added in there at any time */
                 SET @StringToExecute = N' IF EXISTS(SELECT * FROM '
@@ -4199,7 +4254,7 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
     IF @OutputDatabaseName IS NOT NULL
         AND @OutputSchemaName IS NOT NULL
         AND @OutputTableName IS NOT NULL
-        AND @OutputTableName NOT LIKE '#%'
+        AND @OutputTableName NOT LIKE '[[]#%'
         AND EXISTS ( SELECT *
                      FROM   sys.databases
                      WHERE  QUOTENAME([name]) = @OutputDatabaseName)
@@ -4321,8 +4376,8 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
                 PRIMARY KEY CLUSTERED (ID ASC));'
             + ' INSERT '
             + @OutputTableName
-            + ' (ServerName, CheckDate, CheckID, Priority, FindingsGroup, Finding, URL, Details, HowToStopIt, QueryPlan, QueryText, StartTime, LoginName, NTUserName, OriginalLoginName, ProgramName, HostName, DatabaseID, DatabaseName, OpenTransactionCount, DetailsInt) SELECT '
-            + ' @SrvName, @CheckDate, CheckID, Priority, FindingsGroup, Finding, URL, LEFT(Details,4000), HowToStopIt, QueryPlan, QueryText, StartTime, LoginName, NTUserName, OriginalLoginName, ProgramName, HostName, DatabaseID, DatabaseName, OpenTransactionCount, DetailsInt FROM #BlitzFirstResults ORDER BY Priority , FindingsGroup , Finding , Details';
+            + ' (ServerName, CheckDate, CheckID, Priority, FindingsGroup, Finding, URL, Details, HowToStopIt, QueryPlan, QueryText, StartTime, LoginName, NTUserName, OriginalLoginName, ProgramName, HostName, DatabaseID, DatabaseName, OpenTransactionCount, DetailsInt, QueryHash) SELECT '
+            + ' @SrvName, @CheckDate, CheckID, Priority, FindingsGroup, Finding, URL, LEFT(Details,4000), HowToStopIt, QueryPlan, QueryText, StartTime, LoginName, NTUserName, OriginalLoginName, ProgramName, HostName, DatabaseID, DatabaseName, OpenTransactionCount, DetailsInt, QueryHash FROM #BlitzFirstResults ORDER BY Priority , FindingsGroup , Finding , Details';
 		
 		EXEC sp_executesql @StringToExecute,
 			N'@SrvName NVARCHAR(128), @CheckDate datetimeoffset',
@@ -4337,7 +4392,7 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
     IF @OutputDatabaseName IS NOT NULL
         AND @OutputSchemaName IS NOT NULL
         AND @OutputTableNameFileStats IS NOT NULL
-        AND @OutputTableNameFileStats NOT LIKE '#%'
+        AND @OutputTableNameFileStats NOT LIKE '[[]#%'
         AND EXISTS ( SELECT *
                      FROM   sys.databases
                      WHERE  QUOTENAME([name]) = @OutputDatabaseName)
@@ -4519,7 +4574,7 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
     IF @OutputDatabaseName IS NOT NULL
         AND @OutputSchemaName IS NOT NULL
         AND @OutputTableNamePerfmonStats IS NOT NULL
-        AND @OutputTableNamePerfmonStats NOT LIKE '#%'
+        AND @OutputTableNamePerfmonStats NOT LIKE '[[]#%'
         AND EXISTS ( SELECT *
                      FROM   sys.databases
                      WHERE  QUOTENAME([name]) = @OutputDatabaseName)
@@ -4608,24 +4663,17 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
 
         SET @ObjectFullName = @OutputDatabaseName + N'.' + @OutputSchemaName + N'.' +  @OutputTableNamePerfmonStatsActuals_View;
 
-        /* If the view exists without the most recently added columns, drop it. See Github #2162. */
-        IF OBJECT_ID(@ObjectFullName) IS NOT NULL
-            BEGIN
-            SET @StringToExecute = N'USE ' + @OutputDatabaseName + N'; IF NOT EXISTS (SELECT * FROM ' + @OutputDatabaseName + N'.sys.all_columns 
-                WHERE object_id = (OBJECT_ID(N''' + REPLACE(@ObjectFullName, N'''', N'''''') + N''')) AND name = ''JoinKey'')
-                DROP VIEW ' + @OutputSchemaName + N'.' + @OutputTableNamePerfmonStatsActuals_View + N';';
-
-            EXEC(@StringToExecute);
-            END
-
         /* Create the second view */
-        IF OBJECT_ID(@ObjectFullName) IS NULL
-            BEGIN
-            SET @StringToExecute = 'USE '
+        /* Upgrade existing views in place to preserve permissions. */
+        BEGIN
+            SET @StringToExecute = CONVERT(nvarchar(max), N'USE ')
                 + @OutputDatabaseName
-                + '; EXEC (N''CREATE VIEW '
+                + '; IF NOT EXISTS (SELECT 1 FROM sys.sql_modules'
+                + ' WHERE object_id = OBJECT_ID(@ViewName)'
+                + ' AND CHARINDEX(''/* FRK_Actuals_v2 */'', definition) > 0)'
+                + ' EXEC (N''CREATE OR ALTER VIEW '
                 + REPLACE(@OutputSchemaName, N'''', N'''''') + '.'
-                + REPLACE(@OutputTableNamePerfmonStatsActuals_View, N'''', N'''''') + ' AS ' + @LineFeed
+                + REPLACE(@OutputTableNamePerfmonStatsActuals_View, N'''', N'''''') + ' AS /* FRK_Actuals_v2 */ ' + @LineFeed
                 + 'WITH PERF_AVERAGE_BULK AS' + @LineFeed
                 + '(' + @LineFeed
                 + '    SELECT ServerName,' + @LineFeed
@@ -4657,7 +4705,7 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
                 + '           object_name,' + @LineFeed
                 + '           instance_name,' + @LineFeed
                 + '           counter_name,' + @LineFeed
-                + '           counter_name AS counter_join,' + @LineFeed
+                + '           REPLACE(counter_name, ''''From Cache Ratio'''', ''''From Cache'''') AS counter_join,' + @LineFeed
                 + '           CheckDate,' + @LineFeed
                 + '           cntr_delta' + @LineFeed
                 + '    FROM   ' + REPLACE(@OutputSchemaName, N'''', N'''''') + '.' + REPLACE(@OutputTableNamePerfmonStats_View, N'''', N'''''') + '' + @LineFeed
@@ -4671,7 +4719,7 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
                 + '           instance_name,' + @LineFeed
                 + '           counter_name,' + @LineFeed
                 + '           CheckDate,' + @LineFeed
-                + '           cntr_delta / ElapsedSeconds AS cntr_value' + @LineFeed
+                + '           CAST(1.0 * cntr_delta / ElapsedSeconds AS DECIMAL(38,3)) AS cntr_value' + @LineFeed
                 + '    FROM   ' + REPLACE(@OutputSchemaName, N'''', N'''''') + '.' + REPLACE(@OutputTableNamePerfmonStats_View, N'''', N'''''') + '' + @LineFeed
                 + '    WHERE  cntr_type IN(272696576, 272696320)' + @LineFeed
                 + '    AND cntr_delta <> 0' + @LineFeed
@@ -4693,7 +4741,7 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
                 + '       NUM.counter_name,' + @LineFeed
                 + '       NUM.instance_name,' + @LineFeed
                 + '       NUM.CheckDate,' + @LineFeed
-                + '       NUM.cntr_delta / DEN.cntr_delta AS cntr_value,' + @LineFeed
+                + '       CAST(1.0 * NUM.cntr_delta / DEN.cntr_delta AS DECIMAL(38,3)) AS cntr_value,' + @LineFeed
                 + '       NUM.ServerName + CAST(NUM.CheckDate AS NVARCHAR(50)) AS JoinKey' + @LineFeed
                 + '       ' + @LineFeed
                 + 'FROM   PERF_AVERAGE_BULK AS NUM' + @LineFeed
@@ -4742,7 +4790,7 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
                 + '       ServerName + CAST(CheckDate AS NVARCHAR(50)) AS JoinKey' + @LineFeed
                 + 'FROM   PERF_COUNTER_RAWCOUNT;'')';
 
-			EXEC(@StringToExecute);
+			EXEC sys.sp_executesql @StringToExecute, N'@ViewName nvarchar(776)', @ViewName = @ObjectFullName;
             END;
 
 
@@ -4813,7 +4861,7 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
     IF @OutputDatabaseName IS NOT NULL
         AND @OutputSchemaName IS NOT NULL
         AND @OutputTableNameWaitStats IS NOT NULL
-        AND @OutputTableNameWaitStats NOT LIKE '#%'
+        AND @OutputTableNameWaitStats NOT LIKE '[[]#%'
         AND EXISTS ( SELECT *
                      FROM   sys.databases
                      WHERE  QUOTENAME([name]) = @OutputDatabaseName)
@@ -4864,10 +4912,10 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
 		/* Make sure the wait stats category table has the current number of rows */
 		SET @StringToExecute = 'USE '
             + @OutputDatabaseName
-            + '; EXEC (N''IF (SELECT COALESCE(SUM(1),0) FROM ' + REPLACE(@OutputSchemaName, N'''', N'''''') + '.' + REPLACE(@OutputTableNameWaitStats_Categories, N'''', N'''''') + ') <> (SELECT COALESCE(SUM(1),0) FROM ##WaitCategories)' + @LineFeed
+            + '; EXEC (N''IF (SELECT COALESCE(SUM(1),0) FROM ' + REPLACE(@OutputSchemaName, N'''', N'''''') + '.' + REPLACE(@OutputTableNameWaitStats_Categories, N'''', N'''''') + ') <> (SELECT COALESCE(SUM(1),0) FROM #BlitzFirstWaitCategories)' + @LineFeed
 			+ 'BEGIN ' + @LineFeed
 			+ 'TRUNCATE TABLE '  + REPLACE(@OutputSchemaName, N'''', N'''''') + '.' + REPLACE(@OutputTableNameWaitStats_Categories, N'''', N'''''') + @LineFeed
-			+ 'INSERT INTO ' + REPLACE(@OutputSchemaName, N'''', N'''''') + '.' + REPLACE(@OutputTableNameWaitStats_Categories, N'''', N'''''') + ' (WaitType, WaitCategory, Ignorable) SELECT WaitType, WaitCategory, Ignorable FROM ##WaitCategories;' + @LineFeed
+			+ 'INSERT INTO ' + REPLACE(@OutputSchemaName, N'''', N'''''') + '.' + REPLACE(@OutputTableNameWaitStats_Categories, N'''', N'''''') + ' (WaitType, WaitCategory, Ignorable) SELECT WaitType, WaitCategory, Ignorable FROM #BlitzFirstWaitCategories;' + @LineFeed
 			+ 'END'')';
 
 		EXEC(@StringToExecute);
@@ -4987,13 +5035,18 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
     ELSE
         SET @separator = ',';
 
+    /* Details are shown inside an XML processing instruction, so they can't contain its closing characters */
+    UPDATE #BlitzFirstResults
+        SET Details = REPLACE(Details, N'?>', N'? >')
+        WHERE Details LIKE N'%?>%';
+
     IF @OutputType = 'COUNT' AND @SinceStartup = 0
     BEGIN
         SELECT  COUNT(*) AS Warnings
         FROM    #BlitzFirstResults;
     END;
     ELSE
-        IF @OutputType = 'Opserver1' AND @SinceStartup = 0 AND @OutputResultSets LIKE N'%Findings%'
+        IF @OutputType = 'OPSERVER1' AND @SinceStartup = 0 AND @OutputResultSets LIKE N'%Findings%'
         BEGIN
 
             SELECT  r.[Priority] ,
@@ -5103,7 +5156,7 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
                     CAST((wd2.signal_wait_time_ms - wd1.signal_wait_time_ms)/1000. AS DECIMAL(18,1)) AS [Signal Wait Time (Seconds)],
 					CAST((wd2.thread_time_ms)/1000. AS DECIMAL(18,1)) AS [Total Thread Time (Seconds)]
 					) AS c
-				LEFT OUTER JOIN ##WaitCategories wcat ON wd1.wait_type = wcat.WaitType
+				LEFT OUTER JOIN #BlitzFirstWaitCategories wcat ON wd1.wait_type = wcat.WaitType
                 WHERE (wd2.waiting_tasks_count - wd1.waiting_tasks_count) > 0
                     AND wd2.wait_time_ms-wd1.wait_time_ms > 0
                 ORDER BY [Wait Time (Seconds)] DESC;
@@ -5136,8 +5189,8 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
                     [FindingsGroup] ,
                     [Finding] ,
                     [URL] ,
-                    CAST(LEFT(@StockDetailsHeader + [Details] + @StockDetailsFooter,32000) AS TEXT) AS Details,
-                    CAST(LEFT([HowToStopIt],32000) AS TEXT) AS HowToStopIt,
+                    CAST(LEFT(@StockDetailsHeader + [Details] + @StockDetailsFooter,32000) AS NVARCHAR(MAX)) AS Details,
+                    CAST(LEFT([HowToStopIt],32000) AS NVARCHAR(MAX)) AS HowToStopIt,
                     CAST([QueryText] AS NVARCHAR(MAX)) AS QueryText,
                     CAST([QueryPlan] AS NVARCHAR(MAX)) AS QueryPlan
             FROM    #BlitzFirstResults
@@ -5253,7 +5306,7 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
                     CAST((wd2.signal_wait_time_ms - wd1.signal_wait_time_ms)/1000. AS DECIMAL(18,1)) AS [Signal Wait Time (Seconds)],
 					CAST((wd2.thread_time_ms)/1000. AS DECIMAL(18,1)) AS [Total Thread Time (Seconds)]
 					) AS c
-				LEFT OUTER JOIN ##WaitCategories wcat ON wd1.wait_type = wcat.WaitType
+				LEFT OUTER JOIN #BlitzFirstWaitCategories wcat ON wd1.wait_type = wcat.WaitType
                 WHERE (wd2.waiting_tasks_count - wd1.waiting_tasks_count) > 0
                     AND wd2.wait_time_ms-wd1.wait_time_ms > 0
                 ORDER BY [Wait Time (Seconds)] DESC;
@@ -5297,7 +5350,7 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
                     CAST((wd2.signal_wait_time_ms - wd1.signal_wait_time_ms)/1000. AS DECIMAL(18,1)) AS [Signal Wait Time (Seconds)],
 					CAST((wd2.thread_time_ms - wd1.thread_time_ms)/1000. AS DECIMAL(18,1)) AS [Total Thread Time (Seconds)]
 					) AS c
-				LEFT OUTER JOIN ##WaitCategories wcat ON wd1.wait_type = wcat.WaitType
+				LEFT OUTER JOIN #BlitzFirstWaitCategories wcat ON wd1.wait_type = wcat.WaitType
                 WHERE (wd2.waiting_tasks_count - wd1.waiting_tasks_count) > 0
                     AND wd2.wait_time_ms-wd1.wait_time_ms > 0
                 ORDER BY [Wait Time (Seconds)] DESC;
@@ -5402,7 +5455,7 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
     BEGIN
 		IF OBJECT_ID('master.dbo.sp_BlitzWho') IS NULL AND OBJECT_ID('dbo.sp_BlitzWho') IS NULL
 		BEGIN
-			PRINT N'sp_BlitzWho is not installed in the current database_files.  You can get a copy from http://FirstResponderKit.org';
+			PRINT N'sp_BlitzWho is not installed in master or the current database.  You can get a copy from http://FirstResponderKit.org';
 		END;
 		ELSE
 		BEGIN
