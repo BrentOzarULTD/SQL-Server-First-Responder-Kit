@@ -2248,25 +2248,46 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
             (
                 SELECT
                     1/0
-                FROM #deadlock_process AS dp
-                WHERE dp.database_id = DB_ID()
+                FROM #deadlock_owner_waiter AS dow
+                WHERE dow.database_id = DB_ID()
             )
             BEGIN
                 SELECT
-                    database_id =
-                        DB_ID(),
+                    DB_ID(),
                     p.partition_id,
-                    schema_name =
-                        s.name,
-                    table_name =
-                        t.name
+                    s.name,
+                    t.name
                 FROM sys.partitions p
                 JOIN sys.tables t
                   ON t.object_id = p.object_id
                 JOIN sys.schemas s
                   ON s.schema_id = t.schema_id
-                WHERE s.name IS NOT NULL
-                AND   t.name IS NOT NULL
+                WHERE p.partition_id IN
+                      (
+                          SELECT
+                              dow.associatedObjectId
+                          FROM #deadlock_owner_waiter AS dow
+                          WHERE dow.database_id = DB_ID()
+                      )
+
+                UNION ALL
+
+                /*For object locks, associatedObjectId is the object_id*/
+                SELECT
+                    DB_ID(),
+                    t.object_id,
+                    s.name,
+                    t.name
+                FROM sys.tables t
+                JOIN sys.schemas s
+                  ON s.schema_id = t.schema_id
+                WHERE t.object_id IN
+                      (
+                          SELECT
+                              dow.associatedObjectId
+                          FROM #deadlock_owner_waiter AS dow
+                          WHERE dow.database_id = DB_ID()
+                      )
                 OPTION(RECOMPILE);
             END;
             ';
@@ -2301,8 +2322,32 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
               ON t.object_id = p.object_id
             JOIN sys.schemas s
               ON s.schema_id = t.schema_id
-            WHERE s.name IS NOT NULL
-            AND   t.name IS NOT NULL
+            WHERE p.partition_id IN
+                  (
+                      SELECT
+                          dow.associatedObjectId
+                      FROM #deadlock_owner_waiter AS dow
+                      WHERE dow.database_id = DB_ID()
+                  )
+
+            UNION ALL
+
+            /*For object locks, associatedObjectId is the object_id*/
+            SELECT
+                DB_ID(),
+                t.object_id,
+                s.name,
+                t.name
+            FROM sys.tables t
+            JOIN sys.schemas s
+              ON s.schema_id = t.schema_id
+            WHERE t.object_id IN
+                  (
+                      SELECT
+                          dow.associatedObjectId
+                      FROM #deadlock_owner_waiter AS dow
+                      WHERE dow.database_id = DB_ID()
+                  )
             OPTION(RECOMPILE);
 
             SET @d = CONVERT(varchar(40), GETDATE(), 109);
