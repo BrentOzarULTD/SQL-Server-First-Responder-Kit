@@ -1741,9 +1741,6 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
             AND   (ca.dp.value('@clientapp', 'nvarchar(1024)') = @AppName
                    OR ca.dp.value('@clientapp', 'nvarchar(1024)') LIKE N'SQLAgent - %' /*checked again after job names are looked up*/
                    OR @AppName IS NULL)
-            AND   (ca.dp.exist('@hostname[. = sql:variable("@HostName")]') = 1 OR @HostName IS NULL)
-            AND   (ca.dp.exist('@loginname[. = sql:variable("@LoginName")]') = 1 OR @LoginName IS NULL)
-            AND   (ca.dp.exist('@clientapp[. = sql:variable("@AppName")]') = 1 OR @AppName IS NULL)
             AND   (ca.dp.value('@hostname', 'nvarchar(256)') = @HostName OR @HostName IS NULL)
             AND   (ca.dp.value('@loginname', 'nvarchar(256)') = @LoginName OR @LoginName IS NULL)
         ) AS q
