@@ -4221,7 +4221,7 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
     IF @OutputDatabaseName IS NOT NULL
         AND @OutputSchemaName IS NOT NULL
         AND @OutputTableName IS NOT NULL
-        AND @OutputTableName NOT LIKE '#%'
+        AND @OutputTableName NOT LIKE '[[]#%'
         AND EXISTS ( SELECT *
                      FROM   sys.databases
                      WHERE  QUOTENAME([name]) = @OutputDatabaseName)
@@ -4343,8 +4343,8 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
                 PRIMARY KEY CLUSTERED (ID ASC));'
             + ' INSERT '
             + @OutputTableName
-            + ' (ServerName, CheckDate, CheckID, Priority, FindingsGroup, Finding, URL, Details, HowToStopIt, QueryPlan, QueryText, StartTime, LoginName, NTUserName, OriginalLoginName, ProgramName, HostName, DatabaseID, DatabaseName, OpenTransactionCount, DetailsInt) SELECT '
-            + ' @SrvName, @CheckDate, CheckID, Priority, FindingsGroup, Finding, URL, LEFT(Details,4000), HowToStopIt, QueryPlan, QueryText, StartTime, LoginName, NTUserName, OriginalLoginName, ProgramName, HostName, DatabaseID, DatabaseName, OpenTransactionCount, DetailsInt FROM #BlitzFirstResults ORDER BY Priority , FindingsGroup , Finding , Details';
+            + ' (ServerName, CheckDate, CheckID, Priority, FindingsGroup, Finding, URL, Details, HowToStopIt, QueryPlan, QueryText, StartTime, LoginName, NTUserName, OriginalLoginName, ProgramName, HostName, DatabaseID, DatabaseName, OpenTransactionCount, DetailsInt, QueryHash) SELECT '
+            + ' @SrvName, @CheckDate, CheckID, Priority, FindingsGroup, Finding, URL, LEFT(Details,4000), HowToStopIt, QueryPlan, QueryText, StartTime, LoginName, NTUserName, OriginalLoginName, ProgramName, HostName, DatabaseID, DatabaseName, OpenTransactionCount, DetailsInt, QueryHash FROM #BlitzFirstResults ORDER BY Priority , FindingsGroup , Finding , Details';
 		
 		EXEC sp_executesql @StringToExecute,
 			N'@SrvName NVARCHAR(128), @CheckDate datetimeoffset',
@@ -4359,7 +4359,7 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
     IF @OutputDatabaseName IS NOT NULL
         AND @OutputSchemaName IS NOT NULL
         AND @OutputTableNameFileStats IS NOT NULL
-        AND @OutputTableNameFileStats NOT LIKE '#%'
+        AND @OutputTableNameFileStats NOT LIKE '[[]#%'
         AND EXISTS ( SELECT *
                      FROM   sys.databases
                      WHERE  QUOTENAME([name]) = @OutputDatabaseName)
@@ -4541,7 +4541,7 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
     IF @OutputDatabaseName IS NOT NULL
         AND @OutputSchemaName IS NOT NULL
         AND @OutputTableNamePerfmonStats IS NOT NULL
-        AND @OutputTableNamePerfmonStats NOT LIKE '#%'
+        AND @OutputTableNamePerfmonStats NOT LIKE '[[]#%'
         AND EXISTS ( SELECT *
                      FROM   sys.databases
                      WHERE  QUOTENAME([name]) = @OutputDatabaseName)
@@ -4835,7 +4835,7 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
     IF @OutputDatabaseName IS NOT NULL
         AND @OutputSchemaName IS NOT NULL
         AND @OutputTableNameWaitStats IS NOT NULL
-        AND @OutputTableNameWaitStats NOT LIKE '#%'
+        AND @OutputTableNameWaitStats NOT LIKE '[[]#%'
         AND EXISTS ( SELECT *
                      FROM   sys.databases
                      WHERE  QUOTENAME([name]) = @OutputDatabaseName)
