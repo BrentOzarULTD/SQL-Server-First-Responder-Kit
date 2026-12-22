@@ -2379,45 +2379,45 @@ WITH
                 CROSS APPLY
                 (
                     SELECT    
-                        LTRIM(RTRIM(v.value(''(./text())[1]'', ''varchar(max)''))) AS ColumnName, 
+                        LTRIM(RTRIM(v.value(''(./text())[1]'', ''nvarchar(max)''))) AS ColumnName, 
                         ''Equality'' AS IndexColumnType
                     FROM 
                     (
                         VALUES 
-                            (CONVERT(XML, N''<x>'' + REPLACE((SELECT CAST(id_inner.equality_columns AS nvarchar(max)) FOR XML PATH('''')), N'','', N''</x><x>'') + N''</x>''))
+                            (CONVERT(XML, N''<x>'' + REPLACE((SELECT CAST(id_inner.equality_columns AS nvarchar(max)) FOR XML PATH('''')), N''], ['', N'']</x><x>['') + N''</x>''))
                     ) x (n)
                     CROSS APPLY n.nodes(''x'') node(v)
                 UNION ALL
                     SELECT    
-                        LTRIM(RTRIM(v.value(N''(./text())[1]'', ''varchar(max)''))) AS ColumnName, 
+                        LTRIM(RTRIM(v.value(N''(./text())[1]'', ''nvarchar(max)''))) AS ColumnName, 
                         ''Inequality'' AS IndexColumnType
                     FROM
                     (
                         VALUES 
-                            (CONVERT(XML, N''<x>'' + REPLACE((SELECT CAST(id_inner.inequality_columns AS nvarchar(max)) FOR XML PATH('''')), N'','', N''</x><x>'') + N''</x>''))
+                            (CONVERT(XML, N''<x>'' + REPLACE((SELECT CAST(id_inner.inequality_columns AS nvarchar(max)) FOR XML PATH('''')), N''], ['', N'']</x><x>['') + N''</x>''))
                     ) x (n)
                     CROSS APPLY n.nodes(''x'') node(v)
                 UNION ALL
                     SELECT    
-                        LTRIM(RTRIM(v.value(''(./text())[1]'', ''varchar(max)''))) AS ColumnName, 
+                        LTRIM(RTRIM(v.value(''(./text())[1]'', ''nvarchar(max)''))) AS ColumnName, 
                         ''Included'' AS IndexColumnType
                     FROM    
                     (
-                        VALUES (CONVERT(XML, N''<x>'' + REPLACE((SELECT CAST(id_inner.included_columns AS nvarchar(max)) FOR XML PATH('''')), N'','', N''</x><x>'') + N''</x>''))
+                        VALUES (CONVERT(XML, N''<x>'' + REPLACE((SELECT CAST(id_inner.included_columns AS nvarchar(max)) FOR XML PATH('''')), N''], ['', N'']</x><x>['') + N''</x>''))
                     ) x (n)
                     CROSS APPLY n.nodes(''x'') node(v)
                 ) AS cn_inner        
                 JOIN ' + QUOTENAME(@DatabaseName) + N'.sys.columns AS co 
                   ON   co.object_id = id_inner.object_id 
-                  AND ''['' + co.name + '']'' = cn_inner.ColumnName
+                  AND QUOTENAME(co.name) = cn_inner.ColumnName
                 JOIN ' + QUOTENAME(@DatabaseName) + N'.sys.types AS ty 
                   ON ty.user_type_id = co.user_type_id 
                 WHERE id_inner.index_handle = id.index_handle
                 AND   id_inner.object_id = id.object_id
 				AND   id_inner.database_id = DB_ID(@i_DatabaseName)
                 AND   cn_inner.IndexColumnType = cn.IndexColumnType
-                FOR XML PATH('''')
-                ),
+                FOR XML PATH(''''), TYPE
+                ).value(''.'', ''nvarchar(max)''),
                 1,
                 1,
                 ''''
@@ -2426,29 +2426,29 @@ WITH
            CROSS APPLY
            (
                SELECT    
-                   LTRIM(RTRIM(v.value(''(./text())[1]'', ''varchar(max)''))) AS ColumnName, 
+                   LTRIM(RTRIM(v.value(''(./text())[1]'', ''nvarchar(max)''))) AS ColumnName, 
                    ''Equality'' AS IndexColumnType
                FROM
                (
-                   VALUES (CONVERT(XML, N''<x>'' + REPLACE((SELECT CAST(id.equality_columns AS nvarchar(max)) FOR XML PATH('''')), N'','', N''</x><x>'') + N''</x>''))
+                   VALUES (CONVERT(XML, N''<x>'' + REPLACE((SELECT CAST(id.equality_columns AS nvarchar(max)) FOR XML PATH('''')), N''], ['', N'']</x><x>['') + N''</x>''))
                ) x (n)
                CROSS APPLY n.nodes(''x'') node(v)
                UNION ALL
                SELECT    
-                   LTRIM(RTRIM(v.value(''(./text())[1]'', ''varchar(max)''))) AS ColumnName, 
+                   LTRIM(RTRIM(v.value(''(./text())[1]'', ''nvarchar(max)''))) AS ColumnName, 
                    ''Inequality'' AS IndexColumnType
                FROM
                (
-                   VALUES (CONVERT(XML, N''<x>'' + REPLACE((SELECT CAST(id.inequality_columns AS nvarchar(max)) FOR XML PATH('''')), N'','', N''</x><x>'') + N''</x>''))
+                   VALUES (CONVERT(XML, N''<x>'' + REPLACE((SELECT CAST(id.inequality_columns AS nvarchar(max)) FOR XML PATH('''')), N''], ['', N'']</x><x>['') + N''</x>''))
                ) x (n)
                CROSS APPLY n.nodes(''x'') node(v)
                UNION ALL
                SELECT
-                   LTRIM(RTRIM(v.value(''(./text())[1]'', ''varchar(max)''))) AS ColumnName, 
+                   LTRIM(RTRIM(v.value(''(./text())[1]'', ''nvarchar(max)''))) AS ColumnName, 
                    ''Included'' AS IndexColumnType
                FROM
                (
-                   VALUES (CONVERT(XML, N''<x>'' + REPLACE((SELECT CAST(id.included_columns AS nvarchar(max)) FOR XML PATH('''')), N'','', N''</x><x>'') + N''</x>''))
+                   VALUES (CONVERT(XML, N''<x>'' + REPLACE((SELECT CAST(id.included_columns AS nvarchar(max)) FOR XML PATH('''')), N''], ['', N'']</x><x>['') + N''</x>''))
                ) x (n)
                CROSS APPLY n.nodes(''x'') node(v)
            )AS cn
