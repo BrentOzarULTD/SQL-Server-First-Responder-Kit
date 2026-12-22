@@ -5312,7 +5312,7 @@ BEGIN
                                 N' Est. benefit per day: ' + 
                                     CASE WHEN magic_benefit_number >= 922337203685477 THEN '>= 922,337,203,685,477'
                                     ELSE REPLACE(CONVERT(NVARCHAR(256),CAST(CAST(
-                                    (magic_benefit_number/@DaysUptime)
+                                    (magic_benefit_number / CASE WHEN sz.create_days < @DaysUptime THEN sz.create_days ELSE @DaysUptime END)
                                      AS BIGINT) AS MONEY), 1), '.00', '') 
                                     END AS details,
                                 missing_index_details AS [definition],
