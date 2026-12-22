@@ -1538,7 +1538,7 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
                 COALESCE
                 (
                     DB_NAME(q.database_id),
-                    q.current_database_name,
+                    NULLIF(q.current_database_name, N''),
                     N'UNKNOWN'
                 ),
             q.current_database_name,
@@ -2064,7 +2064,7 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
           ON  dp.event_date = dow.event_date
           AND dp.database_id = dow.database_id
         WHERE dow.database_name = N'UNKNOWN'
-        AND   dp.current_database_name IS NOT NULL
+        AND   dp.current_database_name <> N''
         OPTION(RECOMPILE);
 
         /*Add some nonsense*/
