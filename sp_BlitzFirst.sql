@@ -4111,12 +4111,20 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
 		RAISERROR('Calling sp_BlitzCache',10,1) WITH NOWAIT;
 
 
+        /* A copy in this database wins over master's, so only check master's parameters when there's no local one.
+           Dynamic SQL because Azure SQL DB doesn't allow the three-part name. */
+        DECLARE @MasterBlitzCacheParameters INT = 0;
+        IF OBJECT_ID('master.dbo.sp_BlitzCache') IS NOT NULL
+            AND NOT EXISTS (SELECT * FROM sys.objects WHERE name = 'sp_BlitzCache')
+            EXEC sys.sp_executesql N'SELECT @c = COUNT(*) FROM master.sys.parameters WHERE object_id = OBJECT_ID(N''master.dbo.sp_BlitzCache'') AND name IN (N''@MinutesBack'', N''@CheckDateOverride'');',
+                N'@c INT OUTPUT', @c = @MasterBlitzCacheParameters OUTPUT;
+
         /* If they have an newer version of sp_BlitzCache that supports @MinutesBack and @CheckDateOverride */
         IF EXISTS (SELECT * FROM sys.objects o 
                         INNER JOIN sys.parameters pMB ON o.object_id = pMB.object_id AND pMB.name = '@MinutesBack'
                         INNER JOIN sys.parameters pCDO ON o.object_id = pCDO.object_id AND pCDO.name = '@CheckDateOverride'
                         WHERE o.name = 'sp_BlitzCache')
-            OR OBJECT_ID('master.dbo.sp_BlitzCache') IS NOT NULL
+            OR @MasterBlitzCacheParameters = 2
             BEGIN
                 /* Get the most recent sp_BlitzCache execution before this one - don't use sp_BlitzFirst because user logs are added in there at any time */
                 SET @StringToExecute = N' IF EXISTS(SELECT * FROM '
