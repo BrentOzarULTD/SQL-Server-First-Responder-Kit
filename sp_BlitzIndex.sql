@@ -221,22 +221,12 @@ IF (@TableName IS NOT NULL AND @AzureSQLDB = 1 AND @DatabaseName IS NULL)
 
 IF (@SchemaName IS NULL AND @TableName IS NOT NULL)
    BEGIN
-       /* If the target is in the current database 
-  and there's just one table or view with this name, then we can grab the schema from sys.objects*/
-       IF ((SELECT COUNT(1) FROM [sys].[objects] 
-               WHERE [name] = @TableName AND [type] IN ('U','V'))=1 
-              AND @TableName IS NOT NULL  AND @DatabaseName = DB_NAME())
-          BEGIN
-              SELECT @SchemaName = SCHEMA_NAME([schema_id]) 
-               FROM [sys].[objects] 
-               WHERE [name] = @TableName AND [type] IN ('U','V');
-          END;
-        /* If the target isn't in the current database, then use dynamic T-SQL*/  
-        IF (@DatabaseName <> DB_NAME()) 
+        /* If there's just one table or view with this name in the target database, use its schema.
+           Always dynamic with a database prefix. No @DatabaseName means the current database.*/
           BEGIN
                /*first make sure only one row is returned from sys.objects*/
                SET @dsql = N'SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
-                    SELECT @RowcountOUT = COUNT(1) FROM ' + QUOTENAME(@DatabaseName) + N'.[sys].[objects] 
+                    SELECT @RowcountOUT = COUNT(1) FROM ' + QUOTENAME(COALESCE(@DatabaseName, DB_NAME())) + N'.[sys].[objects] 
                     WHERE [name] = @TableName_IN AND [type] IN (''U'',''V'') OPTION  (RECOMPILE);';
                 SET @params = N'@TableName_IN NVARCHAR(128), @RowcountOUT BIGINT OUTPUT';
                 EXEC sp_executesql @dsql, @params, @TableName_IN = @TableName, @RowcountOUT = @Rowcount OUTPUT;
@@ -245,8 +235,8 @@ IF (@SchemaName IS NULL AND @TableName IS NOT NULL)
                   BEGIN
                       SET @dsql = N'SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
                       SELECT @SchemaName_OUT = s.[name] 
-                       FROM ' + QUOTENAME(@DatabaseName) + N'.[sys].[objects] o
-                       INNER JOIN ' + QUOTENAME(@DatabaseName) + N'.[sys].[schemas] s
+                       FROM ' + QUOTENAME(COALESCE(@DatabaseName, DB_NAME())) + N'.[sys].[objects] o
+                       INNER JOIN ' + QUOTENAME(COALESCE(@DatabaseName, DB_NAME())) + N'.[sys].[schemas] s
                           ON o.[schema_id] = s.[schema_id]
                        WHERE o.[name] = @TableName_IN AND o.[type] IN (''U'',''V'') OPTION  (RECOMPILE);';
                       SET @params = N'@TableName_IN NVARCHAR(128), @SchemaName_OUT NVARCHAR(128) OUTPUT';
