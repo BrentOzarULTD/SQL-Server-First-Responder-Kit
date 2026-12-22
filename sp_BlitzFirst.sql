@@ -5033,6 +5033,11 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
     ELSE
         SET @separator = ',';
 
+    /* Details are shown inside an XML processing instruction, so they can't contain its closing characters */
+    UPDATE #BlitzFirstResults
+        SET Details = REPLACE(Details, N'?>', N'? >')
+        WHERE Details LIKE N'%?>%';
+
     IF @OutputType = 'COUNT' AND @SinceStartup = 0
     BEGIN
         SELECT  COUNT(*) AS Warnings
