@@ -805,7 +805,7 @@ SELECT @StringToExecute = N' CASE WHEN YEAR(s.last_request_start_time) = 1900 TH
         qmg.requested_memory_kb ,
         qmg.granted_memory_kb AS grant_memory_kb,
         CASE WHEN qmg.grant_time IS NULL THEN ''N/A''
-        WHEN qmg.requested_memory_kb < qmg.granted_memory_kb
+        WHEN qmg.granted_memory_kb < qmg.requested_memory_kb
 	        THEN ''Query Granted Less Than Query Requested''
 	        ELSE ''Memory Request Granted''
         END AS is_request_granted ,
