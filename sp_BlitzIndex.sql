@@ -838,7 +838,8 @@ DROP TABLE IF EXISTS #dm_db_index_operational_stats;
             parent_fk_columns NVARCHAR(MAX),
             referenced_fk_columns NVARCHAR(MAX),
             update_referential_action_desc NVARCHAR(16),
-            delete_referential_action_desc NVARCHAR(60)
+            delete_referential_action_desc NVARCHAR(60),
+            referenced_index_id INT
         );
 
         CREATE TABLE #UnindexedForeignKeys 
@@ -993,6 +994,8 @@ DROP TABLE IF EXISTS #dm_db_index_operational_stats;
 		  state_desc NVARCHAR(60) NULL,
 		  start_time DATETIME NOT NULL,
 		  last_pause_time DATETIME NULL,
+		  /* Per-database setting, not in the view */
+		  abort_duration_minutes INT NULL,
 		  total_execution_time INT NOT NULL,
 		  percent_complete FLOAT NOT NULL,
           page_count BIGINT NOT NULL,
@@ -2668,7 +2671,8 @@ OPTION (RECOMPILE);';
 				parent.fk_columns,
 				referenced.fk_columns,
 				[update_referential_action_desc],
-				[delete_referential_action_desc]
+				[delete_referential_action_desc],
+				fk.key_index_id
 			FROM ' + QUOTENAME(@DatabaseName) + N'.sys.foreign_keys fk
 			JOIN ' + QUOTENAME(@DatabaseName) + N'.sys.objects fk_object ON fk.object_id=fk_object.object_id
 			JOIN ' + QUOTENAME(@DatabaseName) + N'.sys.objects parent_object ON fk.parent_object_id=parent_object.object_id
@@ -2716,7 +2720,7 @@ OPTION (RECOMPILE);';
             END;
         INSERT  #ForeignKeys ( [database_id], [database_name], [schema_name], foreign_key_name, parent_object_id,parent_object_name, referenced_object_id, referenced_object_name,
                                 is_disabled, is_not_trusted, is_not_for_replication, parent_fk_columns, referenced_fk_columns,
-                                [update_referential_action_desc], [delete_referential_action_desc] )
+                                [update_referential_action_desc], [delete_referential_action_desc], referenced_index_id )
                 EXEC sp_executesql @dsql, @params = N'@i_DatabaseName NVARCHAR(128)', @i_DatabaseName = @DatabaseName;
 
         IF @ObjectID IS NOT NULL AND @ShowColumnstoreOnly = 0
@@ -3126,6 +3130,8 @@ OPTION (RECOMPILE);';
                       start_time, last_pause_time, total_execution_time, percent_complete, page_count )
                     EXEC sp_executesql @dsql, @params = N'@i_DatabaseName NVARCHAR(128)', @i_DatabaseName = @DatabaseName;
 
+                    SET @ResumableIndexesDisappearAfter = 0;
+
                     SET @dsql=N'SELECT @ResumableIndexesDisappearAfter = CAST(value AS INT) 
                         FROM ' + QUOTENAME(@DatabaseName) + N'.sys.database_scoped_configurations
 			            WHERE name = ''PAUSED_RESUMABLE_INDEX_ABORT_DURATION_MINUTES''
@@ -3134,6 +3140,10 @@ OPTION (RECOMPILE);';
 
                     IF @ResumableIndexesDisappearAfter IS NULL
                         SET @ResumableIndexesDisappearAfter = 0;
+
+                    UPDATE #IndexResumableOperations
+                    SET abort_duration_minutes = @ResumableIndexesDisappearAfter
+                    WHERE database_id = @DatabaseID;
 
             END TRY
                 BEGIN CATCH
@@ -3526,7 +3536,7 @@ FROM #IndexSanity s
 JOIN #ForeignKeys fk ON 
     s.object_id=fk.referenced_object_id
     AND s.database_id=fk.database_id
-    AND LEFT(s.key_column_names,LEN(fk.referenced_fk_columns)) = fk.referenced_fk_columns;
+    AND s.index_id = fk.referenced_index_id;
 
 RAISERROR (N'Update index_secret on #IndexSanity for NC indexes.',0,1) WITH NOWAIT;
 UPDATE nc 
@@ -4220,8 +4230,8 @@ BEGIN
                          ELSE N' after ' + CONVERT(NVARCHAR(30), iro.total_execution_time)
                               + N' minute(s). This blocks DDL, fails transactions needing table-level X locks, and can pile up ghosts.'
                     END +
-                    CASE WHEN @ResumableIndexesDisappearAfter > 0
-                        THEN N' Will be automatically removed by the database server at ' + CONVERT(NVARCHAR(50), (DATEADD(mi, @ResumableIndexesDisappearAfter, iro.last_pause_time)), 121) + N'. '
+                    CASE WHEN iro.abort_duration_minutes > 0
+                        THEN N' Will be automatically removed by the database server at ' + CONVERT(NVARCHAR(50), (DATEADD(mi, iro.abort_duration_minutes, iro.last_pause_time)), 121) + N'. '
                         ELSE N' Will not be automatically removed by the database server. '
                     END
                 ELSE N' which is an undocumented resumable index state description.'
@@ -4752,8 +4762,8 @@ BEGIN
                             ELSE N' after ' + CONVERT(NVARCHAR(30), iro.total_execution_time)
                                  + N' minute(s). This blocks DDL, fails transactions needing table-level X locks, and can pile up ghosts. '
                             END +
-                            CASE WHEN @ResumableIndexesDisappearAfter > 0
-                                THEN N' Will be automatically removed by the database server at ' + CONVERT(NVARCHAR(50), (DATEADD(mi, @ResumableIndexesDisappearAfter, iro.last_pause_time)), 121) + N'. '
+                            CASE WHEN iro.abort_duration_minutes > 0
+                                THEN N' Will be automatically removed by the database server at ' + CONVERT(NVARCHAR(50), (DATEADD(mi, iro.abort_duration_minutes, iro.last_pause_time)), 121) + N'. '
                                 ELSE N' Will not be automatically removed by the database server. '
                             END AS details,
                         N'Old index: ' + ISNULL(i.index_definition, N'not found. Either the index is new or you need @IncludeInactiveIndexes = 1') AS index_definition,
@@ -6377,16 +6387,19 @@ BEGIN
 
             RAISERROR(N'check_id 69: Column collation does not match database collation', 0,1) WITH NOWAIT;
                 WITH count_columns AS (
-                            SELECT [object_id],
-								   database_id,
-								   schema_name,
+                            SELECT ic.[object_id],
+								   ic.database_id,
+								   ic.schema_name,
+								   d.collation_name AS database_collation,
                                    COUNT(*) AS column_count
                             FROM #IndexColumns ic
-                            WHERE index_id IN (1,0) /*Heap or clustered only*/
-                            AND collation_name <> @collation
-                            GROUP BY [object_id],
-								     database_id,
-								     schema_name
+                            JOIN sys.databases d ON d.database_id = ic.database_id
+                            WHERE ic.index_id IN (1,0) /*Heap or clustered only*/
+                            AND ic.collation_name COLLATE DATABASE_DEFAULT <> d.collation_name COLLATE DATABASE_DEFAULT
+                            GROUP BY ic.[object_id],
+								     ic.database_id,
+								     ic.schema_name,
+								     d.collation_name
                             )
                 INSERT    #BlitzIndexResults ( check_id, index_sanity_id, Priority, findings_group, finding, [database_name], URL, details, index_definition,
                                                secret_columns, index_usage_summary, index_size_summary )
@@ -6401,7 +6414,7 @@ BEGIN
                                     + N' has ' + CAST(column_count AS NVARCHAR(20))
                                     + N' column' + CASE WHEN column_count > 1 THEN 's' ELSE '' END
                                     + N' with a different collation than the db collation of '
-                                    + @collation    AS details,
+                                    + cc.database_collation    AS details,
                                 i.index_definition,
                                 secret_columns, 
                                 ISNULL(i.index_usage_summary,''),
