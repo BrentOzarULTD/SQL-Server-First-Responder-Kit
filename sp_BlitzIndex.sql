@@ -1022,6 +1022,13 @@ DROP TABLE IF EXISTS #dm_db_index_operational_stats;
             eligible_columns NVARCHAR(MAX) NULL
         );
 
+        /* @Filter = 2: the objects that are big enough to report */
+        CREATE TABLE #FilterObjects
+        (
+            database_id INT NOT NULL,
+            [object_id] INT NOT NULL
+        );
+
         CREATE TABLE #Ignore_Databases
         (
           DatabaseName NVARCHAR(128),
@@ -2320,15 +2327,25 @@ BEGIN TRY
 			EXEC sp_executesql @dsql;
 		END;
 
-		/* @Filter = 2: only keep objects at or above @FilterMB, counting all of their partitions and indexes */
+		/* @Filter = 2: only keep objects at or above @FilterMB, counting all of their partitions and indexes.
+		   Summed from unrounded page counts, and collected even when @SkipPartitions skips the partition details. */
 		IF @Filter = 2
+		BEGIN
+			SET @dsql = N'SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
+				SELECT @i_DatabaseID, COALESCE(NULLIF(it.parent_id, 0), ps.[object_id])
+				FROM ' + QUOTENAME(@DatabaseName) + N'.sys.dm_db_partition_stats AS ps
+				LEFT JOIN ' + QUOTENAME(@DatabaseName) + N'.sys.internal_tables AS it ON it.[object_id] = ps.[object_id]
+				GROUP BY COALESCE(NULLIF(it.parent_id, 0), ps.[object_id])
+				HAVING SUM(ps.reserved_page_count) >= @i_FilterMB * 128 /* 128 pages per MB */
+				OPTION (RECOMPILE);';
+			INSERT #FilterObjects (database_id, [object_id])
+			EXEC sp_executesql @dsql, N'@i_DatabaseID INT, @i_FilterMB INT', @i_DatabaseID = @DatabaseID, @i_FilterMB = @FilterMB;
+
 			DELETE ips
 			FROM #IndexPartitionSanity ips
-			JOIN (SELECT database_id, [object_id]
-					FROM #IndexPartitionSanity
-					GROUP BY database_id, [object_id]
-					HAVING SUM(reserved_MB) < @FilterMB) small
-				ON ips.database_id = small.database_id AND ips.[object_id] = small.[object_id];
+			WHERE NOT EXISTS (SELECT 1 FROM #FilterObjects f
+								WHERE f.database_id = ips.database_id AND f.[object_id] = ips.[object_id]);
+		END;
 
 		IF @Mode NOT IN(1, 2)
 		BEGIN
@@ -2605,12 +2622,12 @@ OPTION (RECOMPILE);';
                                     included_columns_with_data_type, sample_query_plan)
         EXEC sp_executesql @dsql, @params = N'@i_DatabaseName NVARCHAR(128)', @i_DatabaseName = @DatabaseName;
 
-		/* Requests on objects under @FilterMB were dropped above with their sizes, so drop them here too, before the top 20 are ranked */
+		/* Drop requests on objects under @FilterMB too, before the top 20 are ranked */
 		IF @Filter = 2
 			DELETE mi
 			FROM #MissingIndexes mi
-			WHERE NOT EXISTS (SELECT 1 FROM #IndexPartitionSanity ips
-								WHERE ips.database_id = mi.database_id AND ips.[object_id] = mi.[object_id]);
+			WHERE NOT EXISTS (SELECT 1 FROM #FilterObjects f
+								WHERE f.database_id = mi.database_id AND f.[object_id] = mi.[object_id]);
 		END;
 
         SET @dsql = N'
