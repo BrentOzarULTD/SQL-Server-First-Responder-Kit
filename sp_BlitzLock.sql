@@ -3834,6 +3834,7 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
                         ROW_NUMBER() OVER (PARTITION BY dp.event_date ORDER BY dp.event_date) - 1,
                     dn =
                         ROW_NUMBER() OVER (PARTITION BY dp.event_date, dp.id ORDER BY dp.event_date),
+                    pn = CONVERT(bigint, 0),
                     dp.is_victim,
                     owner_mode =
                         ISNULL(dp.owner_mode, N'-'),
@@ -3919,7 +3920,27 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
                         ROW_NUMBER() OVER (PARTITION BY dp.event_date ORDER BY dp.event_date) - 1,
                     dn =
                         ROW_NUMBER() OVER (PARTITION BY dp.event_date, dp.id ORDER BY dp.event_date),
-                    is_victim = 1,
+                    /*Used to show two threads per session*/
+                    pn =
+                        ROW_NUMBER() OVER (PARTITION BY dp.event_date, dp.spid ORDER BY dp.is_victim DESC, dp.id) - 1,
+                    is_victim =
+                        CASE
+                            WHEN dp.is_victim = 1
+                            OR   dp.victim_id IS NULL
+                            THEN 1
+                            /*Other threads of a victim's session*/
+                            WHEN EXISTS
+                                 (
+                                     SELECT
+                                         1/0
+                                     FROM #deadlock_process AS dpv
+                                     WHERE dpv.event_date = dp.event_date
+                                     AND   dpv.spid = dp.spid
+                                     AND   dpv.is_victim = 1
+                                 )
+                            THEN 1
+                            ELSE 0
+                        END,
                     owner_mode = cao.wait_type COLLATE DATABASE_DEFAULT,
                     owner_waiter_type = cao.waiter_type,
                     owner_activity = cao.owner_activity,
@@ -4066,7 +4087,7 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
             WHERE d.dn = 1
             AND  (d.is_victim = @VictimsOnly
             OR    @VictimsOnly = 0)
-            AND d.qn < CASE
+            AND d.pn < CASE
                            WHEN d.deadlock_type = N'Parallel Deadlock'
                            THEN 2
                            ELSE 2147483647
