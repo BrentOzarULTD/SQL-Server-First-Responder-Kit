@@ -287,7 +287,7 @@ BEGIN
     BEGIN
 		IF OBJECT_ID('master.dbo.sp_BlitzWho') IS NULL AND OBJECT_ID('dbo.sp_BlitzWho') IS NULL
 		BEGIN
-			PRINT N'sp_BlitzWho is not installed in the current database_files.  You can get a copy from http://FirstResponderKit.org';
+			PRINT N'sp_BlitzWho is not installed in master or the current database.  You can get a copy from http://FirstResponderKit.org';
 		END;
 		ELSE
 		BEGIN
@@ -2386,13 +2386,13 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
                    SELECT 43 AS CheckID,
                           100 AS Priority,
                           ''Query Performance'' AS FindingsGroup,
-                          ''Queries with 10000x skewed parallelism'' AS Findings,
+                          ''Queries with skewed parallelism'' AS Findings,
                           ''https://www.brentozar.com/go/skewedup'' AS URL,
                           ''The query on SPID '' 
                               + RTRIM(p.session_id) 
                               + '' has been running for ''
                               + RTRIM(r.total_elapsed_time / 1000)
-                              + '' seconds,  with a parallel threads doing uneven work.'' AS Details,
+                              + '' seconds, with parallel threads doing uneven work.'' AS Details,
                           ''No quick fix here: time to dig into the actual execution plan. '' AS HowToStopIt,
                           r.start_time,
                           s.login_name,
@@ -3057,7 +3057,7 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
 
             INSERT INTO #BlitzFirstResults (CheckID, Priority, FindingsGroup, Finding, URL, Details)
             VALUES (18, 210, 'Query Stats', 'Plan Cache Analysis Skipped', 'https://www.brentozar.com/go/topqueries',
-                'Due to excessive load, the plan cache analysis was skipped. To override this, use @ExpertMode = 1.');
+                'Due to excessive load, the plan cache analysis was skipped.');
 
         END;
     ELSE IF @CheckProcedureCache = 1
@@ -3369,7 +3369,7 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
         100 AS Priority,
         'Query Problems' AS FindingGroup,
         'Deadlocks' AS Finding,
-        ' https://www.brentozar.com/go/deadlocks' AS URL,
+        'https://www.brentozar.com/go/deadlocks' AS URL,
         'Number of deadlocks during the sample: ' + CAST(ps.value_delta AS NVARCHAR(20)) + @LineFeed
             + 'Determined by sampling Perfmon counter ' + ps.object_name + ' - ' + ps.counter_name + @LineFeed AS Details,
         'Check sp_BlitzLock to find which indexes and queries to tune.'  AS HowToStopIt
@@ -3542,7 +3542,7 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
             + 'This can happen for a few reasons: ' + @LineFeed
             + 'Memory-Optimized TempDB, or ' + @LineFeed
             + 'transactional workloads that constantly insert/delete data in In-Memory OLTP tables, or ' + @LineFeed
-            + 'memory pressure (causing In-Memory OLTP to shrink its footprint) or' AS Details,
+            + 'memory pressure (causing In-Memory OLTP to shrink its footprint)' AS Details,
         'Sadly, you cannot choose when garbage collection occurs. This is one of the many gotchas of Hekaton. Learn more: http://nedotter.com/archive/2016/04/row-version-lifecycle-for-in-memory-oltp/' AS HowToStopIt
     FROM #PerfmonStats ps
         INNER JOIN #PerfmonStats psComp ON psComp.Pass = 2 AND psComp.object_name LIKE '%XTP Garbage Collection' AND psComp.counter_name = 'Rows processed/sec' AND psComp.value_delta > 100
@@ -5424,7 +5424,7 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
     BEGIN
 		IF OBJECT_ID('master.dbo.sp_BlitzWho') IS NULL AND OBJECT_ID('dbo.sp_BlitzWho') IS NULL
 		BEGIN
-			PRINT N'sp_BlitzWho is not installed in the current database_files.  You can get a copy from http://FirstResponderKit.org';
+			PRINT N'sp_BlitzWho is not installed in master or the current database.  You can get a copy from http://FirstResponderKit.org';
 		END;
 		ELSE
 		BEGIN
