@@ -10068,6 +10068,7 @@ IF NOT EXISTS ( SELECT  1
 						IF NOT EXISTS ( SELECT  1
 										FROM    #SkipChecks
 										WHERE   DatabaseName IS NULL AND CheckID = 211 )
+						AND @IsWindowsOperatingSystem = 1
 								BEGIN																		
 								
 								/* Variables for check 211: */
