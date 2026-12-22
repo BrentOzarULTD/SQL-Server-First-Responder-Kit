@@ -3615,7 +3615,8 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
                             ds.frame_number
                     )
             FROM #deadlock_stack AS ds
-            WHERE ds.sql_handle <> N'0x'
+            WHERE ds.frame_number = 1 /*if the innermost frame can't be identified, don't blame its caller*/
+            AND   ds.sql_handle <> N'0x'
             AND   ds.sql_handle <> N''
             AND   ds.sql_handle IS NOT NULL
         ),
