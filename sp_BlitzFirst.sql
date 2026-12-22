@@ -574,6 +574,8 @@ BEGIN
 			       ('CMEMTHREAD','Memory',0),
 			       ('CXPACKET','Parallelism',0),
 			       ('CXCONSUMER','Parallelism',0),
+			       ('CXSYNC_CONSUMER','Parallelism',0),
+			       ('CXSYNC_PORT','Parallelism',0),
 			       ('DBMIRROR_DBM_EVENT','Mirroring',1),
 			       ('DBMIRROR_DBM_MUTEX','Mirroring',1),
 			       ('DBMIRROR_EVENTS_QUEUE','Mirroring',1),
@@ -5032,6 +5034,11 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
         SET @separator = CHAR(31);
     ELSE
         SET @separator = ',';
+
+    /* Details are shown inside an XML processing instruction, so they can't contain its closing characters */
+    UPDATE #BlitzFirstResults
+        SET Details = REPLACE(Details, N'?>', N'? >')
+        WHERE Details LIKE N'%?>%';
 
     IF @OutputType = 'COUNT' AND @SinceStartup = 0
     BEGIN
