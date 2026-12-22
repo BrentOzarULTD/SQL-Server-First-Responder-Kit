@@ -3623,6 +3623,27 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
             AND (dp.client_app = @AppName OR @AppName IS NULL)
             AND (dp.host_name = @HostName OR @HostName IS NULL)
             AND (dp.login_name = @LoginName OR @LoginName IS NULL)
+        ),
+            query_events AS
+        (
+            /*One row per query per deadlock, however many of its processes ran the query*/
+            SELECT
+                database_name,
+                sql_handle,
+                stmtstart,
+                stmtend,
+                proc_name,
+                event_date,
+                is_victim = MAX(CONVERT(int, is_victim)),
+                inputbuf = MAX(inputbuf)
+            FROM deadlock_queries
+            GROUP BY
+                database_name,
+                sql_handle,
+                stmtstart,
+                stmtend,
+                proc_name,
+                event_date
         )
         INSERT
             #deadlock_findings WITH(TABLOCKX)
@@ -3702,10 +3723,11 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
                             COUNT_BIG(DISTINCT dq.event_date) /
                             NULLIF
                             (
-                                SUM
                                 (
-                                    COUNT_BIG(DISTINCT dq.event_date)
-                                ) OVER (),
+                                    SELECT
+                                        COUNT_BIG(DISTINCT dq3.event_date)
+                                    FROM deadlock_queries AS dq3
+                                ),
                                 0
                             )
                         )
@@ -3719,7 +3741,7 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
                     ORDER BY
                         COUNT_BIG(DISTINCT dq.event_date) DESC
                 )
-        FROM deadlock_queries AS dq
+        FROM query_events AS dq
         GROUP BY
             dq.database_name,
             dq.sql_handle,
