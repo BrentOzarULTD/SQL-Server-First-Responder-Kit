@@ -2202,10 +2202,14 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
             dp.client_app =
                 CASE
                     WHEN dp.client_app LIKE N'SQLAgent - %'
-                    THEN N'SQLAgent - Job: ' +
-                         aj.job_name +
-                         N' Step: ' +
-                         aj.step_name
+                    THEN ISNULL
+                         (
+                             N'SQLAgent - Job: ' +
+                             aj.job_name +
+                             N' Step: ' +
+                             aj.step_name,
+                             dp.client_app
+                         )
                     ELSE dp.client_app
                 END
         FROM #deadlock_process AS dp
@@ -3422,10 +3426,14 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
             database_name =
                 DB_NAME(aj.database_id),
             object_name =
-                N'SQLAgent - Job: ' +
-                aj.job_name +
-                N' Step: ' +
-                aj.step_name,
+                ISNULL
+                (
+                    N'SQLAgent - Job: ' +
+                    aj.job_name +
+                    N' Step: ' +
+                    aj.step_name,
+                    aj.client_app
+                ),
             finding_group = N'Agent Job Deadlocks',
             finding =
                 N'There have been ' +
@@ -3438,7 +3446,8 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
         GROUP BY
             DB_NAME(aj.database_id),
             aj.job_name,
-            aj.step_name
+            aj.step_name,
+            aj.client_app
         OPTION(RECOMPILE);
 
         RAISERROR('Finished at %s', 0, 1, @d) WITH NOWAIT;
