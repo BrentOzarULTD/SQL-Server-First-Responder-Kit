@@ -5073,12 +5073,12 @@ BEGIN
                                 N'Heaps with Forwarded Fetches' AS finding, 
                                 [database_name] AS [Database Name],
                                 N'https://www.brentozar.com/go/SelfLoathing' AS URL,
-                                CASE WHEN h.forwarded_fetch_count >= 922337203685477 THEN '>= 922,337,203,685,477'
-                                    WHEN @DaysUptime < 1 THEN CAST(h.forwarded_fetch_count AS NVARCHAR(256)) + N' forwarded fetches against heap: ' + db_schema_object_indexid
+                                CASE WHEN @DaysUptime < 1 THEN CAST(h.forwarded_fetch_count AS NVARCHAR(256))
+                                    WHEN h.forwarded_fetch_count / @DaysUptime >= 922337203685477 THEN '>= 922,337,203,685,477'
                                     ELSE REPLACE(CONVERT(NVARCHAR(256),CAST(CAST(
-                                    (h.forwarded_fetch_count /*/@DaysUptime */)
+                                    (h.forwarded_fetch_count / @DaysUptime)
                                      AS BIGINT) AS MONEY), 1), '.00', '') 
-                                    END + N' forwarded fetches per day against heap: '
+                                    END + CASE WHEN @DaysUptime < 1 THEN N' forwarded fetches against heap: ' ELSE N' forwarded fetches per day against heap: ' END
                                 + db_schema_object_indexid AS details, 
                                 i.index_definition, 
                                 i.secret_columns,
