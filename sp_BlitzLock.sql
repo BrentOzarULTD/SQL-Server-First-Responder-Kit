@@ -2026,6 +2026,7 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
                     ROW_NUMBER() OVER
                     (
                         PARTITION BY
+                            drp.event_date,
                             drp.owner_id,
                             drp.waiter_id
                         ORDER BY
@@ -3466,11 +3467,12 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
                 CONVERT
                 (
                     nvarchar(20),
-                    COUNT_BIG(DISTINCT drp.event_date)
+                    COUNT_BIG(DISTINCT dp.event_date)
                 ) +
                 N' parallel deadlocks.'
-        FROM #deadlock_resource_parallel AS drp
-        HAVING COUNT_BIG(DISTINCT drp.event_date) > 0
+        FROM #deadlock_process AS dp
+        WHERE dp.is_parallel = 1
+        HAVING COUNT_BIG(DISTINCT dp.event_date) > 0
         OPTION(RECOMPILE);
 
         RAISERROR('Finished at %s', 0, 1, @d) WITH NOWAIT;
@@ -3942,6 +3944,7 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
                         drp.*
                     FROM #deadlock_resource_parallel AS drp
                     WHERE drp.owner_id = dp.id
+                    AND drp.event_date = dp.event_date
                     AND drp.wait_type IN
                         (
                             N'e_waitPortOpen',
@@ -3955,6 +3958,7 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
                         drp.*
                     FROM #deadlock_resource_parallel AS drp
                     WHERE drp.owner_id = dp.id
+                    AND drp.event_date = dp.event_date
                     AND drp.wait_type IN
                         (
                             N'e_waitPortOpen',
