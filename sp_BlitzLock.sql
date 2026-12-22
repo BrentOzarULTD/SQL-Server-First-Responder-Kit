@@ -3181,12 +3181,19 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
                  END,
                  total_waits =
                      SUM(CONVERT(bigint, dp.wait_time))
-            FROM #deadlock_owner_waiter AS dow
+            FROM
+            (
+                /*A process's wait time belongs to the object it was waiting for, once*/
+                SELECT DISTINCT
+                    w.event_date,
+                    w.waiter_id,
+                    w.object_name
+                FROM #deadlock_owner_waiter AS w
+            ) AS dow
             JOIN #deadlock_process AS dp
-              ON (dp.id = dow.owner_id
-                  OR dp.victim_id = dow.waiter_id)
+              ON  dp.id = dow.waiter_id
               AND dp.event_date = dow.event_date
-            WHERE 1 = 1
+            WHERE dp.wait_time IS NOT NULL
             AND (dp.database_name = @DatabaseName OR @DatabaseName IS NULL)
             AND (dp.event_date >= @StartDate OR @StartDate IS NULL)
             AND (dp.event_date < @EndDate OR @EndDate IS NULL)
@@ -3256,12 +3263,8 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
                             dp.wait_time
                         )
                     )
-            FROM #deadlock_owner_waiter AS dow
-            JOIN #deadlock_process AS dp
-              ON (dp.id = dow.owner_id
-                  OR dp.victim_id = dow.waiter_id)
-              AND dp.event_date = dow.event_date
-            WHERE 1 = 1
+            FROM #deadlock_process AS dp
+            WHERE dp.wait_time IS NOT NULL
             AND (dp.database_name = @DatabaseName OR @DatabaseName IS NULL)
             AND (dp.event_date >= @StartDate OR @StartDate IS NULL)
             AND (dp.event_date < @EndDate OR @EndDate IS NULL)
