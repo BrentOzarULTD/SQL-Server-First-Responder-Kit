@@ -701,7 +701,7 @@ SELECT @StringToExecute = N' CASE WHEN YEAR(s.last_request_start_time) = 1900 TH
 				   ) AS live_query_plan ,
 					STUFF((SELECT DISTINCT N'', '' + Node.Data.value(''(@Column)[1]'', ''NVARCHAR(4000)'') + N'' {'' + Node.Data.value(''(@ParameterDataType)[1]'', ''NVARCHAR(4000)'') + N''}: '' + Node.Data.value(''(@ParameterCompiledValue)[1]'', ''NVARCHAR(4000)'')
 						FROM derp.query_plan.nodes(''//*:ParameterList/*:ColumnReference'') AS Node(Data)
-						FOR XML PATH('''')), 1,2,'''')
+						FOR XML PATH(''''), TYPE).value(''.'', ''NVARCHAR(MAX)''), 1,2,'''')
 						AS Cached_Parameter_Info,
 						'
 	IF @ShowActualParameters = 1
@@ -907,7 +907,7 @@ SELECT @StringToExecute = N' CASE WHEN YEAR(s.last_request_start_time) = 1900 TH
 			SELECT TOP 1 Query_Plan,
 			STUFF((SELECT DISTINCT N'', '' + Node.Data.value(''(@Column)[1]'', ''NVARCHAR(4000)'') + N'' {'' + Node.Data.value(''(@ParameterDataType)[1]'', ''NVARCHAR(4000)'') + N''}: '' + ISNULL(Node.Data.value(''(@ParameterCompiledValue)[1]'', ''NVARCHAR(4000)''), N''not sniffed'') + ISNULL(N'' (Actual: '' + Node.Data.value(''(@ParameterRuntimeValue)[1]'', ''NVARCHAR(4000)'') + N'')'', N'''')
 					FROM q.Query_Plan.nodes(''//*:ParameterList/*:ColumnReference'') AS Node(Data)
-					FOR XML PATH('''')), 1,2,'''')
+					FOR XML PATH(''''), TYPE).value(''.'', ''NVARCHAR(MAX)''), 1,2,'''')
 					AS Live_Parameter_Info
 			FROM @LiveQueryPlans q
 			WHERE (s.session_id = q.Session_Id)
