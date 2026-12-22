@@ -1350,7 +1350,9 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
         N'.nodes(''/event'') AS xe(e)
         OUTER APPLY x.' +
         QUOTENAME(@TargetColumnName) +
-        N'.nodes(''/deadlock'') AS xd(e) 
+        N'.nodes(''/deadlock'') AS xd(e)
+        WHERE xe.e.exist(''.'') = 1
+        OR    xd.e.exist(''.'') = 1
         OPTION(RECOMPILE);
         ';
 
