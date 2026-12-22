@@ -366,8 +366,7 @@ BEGIN
 
     IF  ISNULL(@TargetDatabaseName, DB_NAME()) IS NOT NULL
     AND ISNULL(@TargetSchemaName, N'dbo') IS NOT NULL
-    AND @TargetTableName IS NOT NULL
-    AND @TargetColumnName IS NOT NULL
+    AND (@TargetTableName IS NOT NULL OR @TargetColumnName IS NOT NULL)
     BEGIN
         SET @TargetSessionType = N'table';
     END;
@@ -522,8 +521,14 @@ BEGIN
         END;';
         END;
    
+        /* The RETURNs above only leave the dynamic batch, so report success from its last line */
+        SET @validation_sql += N'
+        SET @valid = 1;';
+
         IF @Debug = 1 BEGIN PRINT @validation_sql; END;
-       
+
+        DECLARE @valid bit = 0;
+
         EXECUTE sys.sp_executesql
             @validation_sql,
           N'
@@ -531,13 +536,20 @@ BEGIN
             @schema sysname,
             @table sysname,
             @column sysname,
-            @timestamp_column sysname
+            @timestamp_column sysname,
+            @valid bit OUTPUT
           ',
             @TargetDatabaseName,
             @TargetSchemaName,
             @TargetTableName,
             @TargetColumnName,
-            @TargetTimestampColumnName;
+            @TargetTimestampColumnName,
+            @valid OUTPUT;
+
+        IF @valid = 0
+        BEGIN
+            RETURN;
+        END;
     END;
 
 
