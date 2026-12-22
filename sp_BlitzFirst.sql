@@ -1387,7 +1387,18 @@ BEGIN
                    ('SQL Server 2017 XTP Transaction Log','Log records written/sec',NULL),
                    ('SQL Server 2017 XTP Transactions','Transactions aborted by user/sec',NULL),
                    ('SQL Server 2017 XTP Transactions','Transactions aborted/sec',NULL),
-                   ('SQL Server 2017 XTP Transactions','Transactions created/sec',NULL);
+                   ('SQL Server 2017 XTP Transactions','Transactions created/sec',NULL),
+                   ('SQL Server 2022 XTP Cursors','Expired rows removed/sec',NULL),
+                   ('SQL Server 2022 XTP Cursors','Expired rows touched/sec',NULL),
+                   ('SQL Server 2022 XTP Garbage Collection','Rows processed/sec',NULL),
+                   ('SQL Server 2022 XTP IO Governor','Io Issued/sec',NULL),
+                   ('SQL Server 2022 XTP Phantom Processor','Phantom expired rows touched/sec',NULL),
+                   ('SQL Server 2022 XTP Phantom Processor','Phantom rows touched/sec',NULL),
+                   ('SQL Server 2022 XTP Transaction Log','Log bytes written/sec',NULL),
+                   ('SQL Server 2022 XTP Transaction Log','Log records written/sec',NULL),
+                   ('SQL Server 2022 XTP Transactions','Transactions aborted by user/sec',NULL),
+                   ('SQL Server 2022 XTP Transactions','Transactions aborted/sec',NULL),
+                   ('SQL Server 2022 XTP Transactions','Transactions created/sec',NULL);
         END;
 
 
