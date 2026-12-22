@@ -1117,7 +1117,7 @@ BEGIN
     BEGIN
 		RAISERROR('Checking for Read intent databases to exclude',0,0) WITH NOWAIT;
 
-        SET @StringToExecute = 'INSERT INTO #ReadableDBs (database_id) SELECT DBs.database_id FROM sys.databases DBs INNER JOIN sys.availability_replicas Replicas ON DBs.replica_id = Replicas.replica_id WHERE replica_server_name NOT IN (SELECT DISTINCT primary_replica FROM sys.dm_hadr_availability_group_states States) AND Replicas.secondary_role_allow_connections_desc = ''READ_ONLY'' AND replica_server_name = @@SERVERNAME;';
+        SET @StringToExecute = 'INSERT INTO #ReadableDBs (database_id) SELECT DBs.database_id FROM sys.databases DBs INNER JOIN sys.availability_replicas Replicas ON DBs.replica_id = Replicas.replica_id WHERE NOT EXISTS (SELECT 1 FROM sys.dm_hadr_availability_group_states States WHERE States.group_id = Replicas.group_id AND States.primary_replica = Replicas.replica_server_name) AND Replicas.secondary_role_allow_connections_desc = ''READ_ONLY'' AND replica_server_name = @@SERVERNAME;';
         EXEC(@StringToExecute);
 		
 	END
