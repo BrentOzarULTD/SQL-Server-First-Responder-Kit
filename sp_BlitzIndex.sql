@@ -1744,8 +1744,19 @@ BEGIN TRY
 				@ErrorSeverity = 0, @ErrorState = ERROR_STATE();
 			RAISERROR (@msg,@ErrorSeverity, @ErrorState )WITH NOWAIT;
 
-			WHILE @@trancount > 0 
-				ROLLBACK;
+			/* This proc opens no transaction, so any open one is the caller's: never roll it back.
+			   If the error doomed it, we can't write anything else, so hand the error to the caller. */
+			IF XACT_STATE() = -1
+				THROW;
+
+			/* Checking lots of databases? Report this one as skipped, and move on to the next. */
+			IF @GetAllDatabases = 1
+			BEGIN
+				INSERT    #BlitzIndexResults ( Priority, check_id, findings_group, finding, database_name, URL, details, index_definition,
+				                                index_usage_summary, index_size_summary )
+				VALUES  ( 1, 0, 'Database Skipped', @DatabaseName, @DatabaseName, 'http://FirstResponderKit.org', @msg, '', '', '' );
+				GOTO SkipDatabase;
+			END;
 
 			RETURN;
 		END CATCH;
@@ -3174,14 +3185,15 @@ BEGIN CATCH
         END;
 
         SELECT  @msg = @DatabaseName + N' database failed to process. ' + ERROR_MESSAGE(), @ErrorSeverity = ERROR_SEVERITY(), @ErrorState = ERROR_STATE();
+        /* Leave the caller's transaction alone, and pass along errors that doomed it */
+        IF XACT_STATE() = -1
+            THROW;
+
         RAISERROR (@msg,@ErrorSeverity, @ErrorState )WITH NOWAIT;
-        
-        
-        WHILE @@trancount > 0 
-            ROLLBACK;
 
         RETURN;
 END CATCH;
+ SkipDatabase:
  FETCH NEXT FROM c1 INTO @DatabaseName;
 END;
 DEALLOCATE c1;
