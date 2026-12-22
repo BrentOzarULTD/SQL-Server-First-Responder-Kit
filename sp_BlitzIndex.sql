@@ -6918,7 +6918,7 @@ BEGIN
 									[more_info] NVARCHAR(MAX),
 									[url] NVARCHAR(MAX),
 									[create_tsql] NVARCHAR(MAX),
-									[sample_query_plan] XML,
+									[sample_query_plan] ' + CASE WHEN @ValidOutputServer = 1 THEN N'NVARCHAR(MAX)' ELSE N'XML' END + N',
 									CONSTRAINT [PK_ID_@@@RunID@@@] PRIMARY KEY CLUSTERED ([id] ASC)
 								);';
 		
@@ -6985,7 +6985,7 @@ BEGIN
 						COALESCE(br.more_info,sn.more_info,'''') AS [More Info],
 						br.URL, 
 						COALESCE(br.create_tsql,ts.create_tsql,'''') AS [Create TSQL],
-						br.sample_query_plan AS [Sample Query Plan]
+						CAST(br.sample_query_plan AS NVARCHAR(MAX)) AS [Sample Query Plan]
 					FROM #BlitzIndexResults br
 					LEFT JOIN #IndexSanity sn ON 
 						br.index_sanity_id=sn.index_sanity_id
@@ -7814,7 +7814,7 @@ BEGIN
 									[more_info] NVARCHAR(600),
 									[display_order] INT,
 									[is_low] BIT,
-									[sample_query_plan] XML,
+									[sample_query_plan] ' + CASE WHEN @ValidOutputServer = 1 THEN N'NVARCHAR(MAX)' ELSE N'XML' END + N',
 									CONSTRAINT [PK_ID_@@@RunID@@@] PRIMARY KEY CLUSTERED ([id] ASC)
 								);';
 		
@@ -7903,7 +7903,7 @@ BEGIN
 							mi.more_info AS [More Info],
 							1 AS [Display Order],
 							mi.is_low,
-							mi.sample_query_plan AS [Sample Query Plan]
+							CAST(mi.sample_query_plan AS NVARCHAR(MAX)) AS [Sample Query Plan]
 						FROM #MissingIndexes AS mi
 						LEFT JOIN create_date AS cd
 						ON mi.[object_id] =  cd.object_id 
