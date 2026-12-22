@@ -3034,7 +3034,6 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
         AND (dow.database_id = @DatabaseId OR @DatabaseName IS NULL)
         AND (dow.event_date >= @StartDate OR @StartDate IS NULL)
         AND (dow.event_date < @EndDate OR @EndDate IS NULL)
-        AND (ds.proc_name = @StoredProcName OR @StoredProcName IS NULL)
         AND ds.proc_name NOT LIKE 'Unknown%'
         OPTION(RECOMPILE);
 
@@ -3103,7 +3102,6 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
             AND (dow.database_id = @DatabaseId OR @DatabaseName IS NULL)
             AND (dow.event_date >= @StartDate OR @StartDate IS NULL)
             AND (dow.event_date < @EndDate OR @EndDate IS NULL)
-            AND (ds.proc_name = @StoredProcName OR @StoredProcName IS NULL)
             OPTION(RECOMPILE);
 
             RAISERROR('Finished at %s', 0, 1, @d) WITH NOWAIT;
