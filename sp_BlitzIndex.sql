@@ -195,6 +195,15 @@ SET @TableName    = COALESCE(@TableName,    PARSENAME(@ObjectName, 1)) /* 1 = Ta
 /* Handle already quoted input if it wasn't fully qualified - only if @ObjectName is null*/
 IF (@ObjectName IS NULL)
    BEGIN
+        /* With @SchemaName passed, a period may be part of the table's name (dbo + my.table).
+           A table that matches @TableName exactly wins, even if the first half looks like the schema (dbo + dbo.Sales). */
+        DECLARE @TableNameHasSchema BIT = 1;
+        IF @SchemaName IS NOT NULL AND @TableName LIKE N'%.%'
+           AND OBJECT_ID(QUOTENAME(COALESCE(CASE WHEN @DatabaseName LIKE N'\[%\]' ESCAPE N'\' THEN PARSENAME(@DatabaseName, 1) ELSE @DatabaseName END, DB_NAME()))
+                 + N'.' + QUOTENAME(CASE WHEN @SchemaName LIKE N'\[%\]' ESCAPE N'\' THEN PARSENAME(@SchemaName, 1) ELSE @SchemaName END)
+                 + N'.' + QUOTENAME(@TableName)) IS NOT NULL
+            SET @TableNameHasSchema = 0;
+
         SELECT @DatabaseName = CASE WHEN @DatabaseName LIKE N'\[%\]' ESCAPE N'\' THEN PARSENAME(@DatabaseName,1) ELSE @DatabaseName 
                                END,
                @SchemaName   = ISNULL(
@@ -208,7 +217,10 @@ IF (@ObjectName IS NULL)
                                      END),
                @TableName    = CASE 
                                  WHEN @TableName LIKE N'\[%\].\[%\]' ESCAPE N'\' OR @TableName LIKE N'\[%\]' ESCAPE N'\' THEN PARSENAME(@TableName,1)
-                                 WHEN LEN(@TableName)- LEN(REPLACE(@TableName,'.','')) = 1 THEN PARSENAME(@TableName,1) ELSE @TableName 
+                                 /*Only split on the period when the first half is the schema. dbo + my.table is a table named my.table.*/
+                                 WHEN LEN(@TableName)- LEN(REPLACE(@TableName,'.','')) = 1
+                                  AND @TableNameHasSchema = 1
+                                  AND (@SchemaName IS NULL OR @SchemaName = PARSENAME(@TableName,2)) THEN PARSENAME(@TableName,1) ELSE @TableName 
                                 END;
 END;
 
