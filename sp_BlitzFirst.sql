@@ -4116,6 +4116,7 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
                         INNER JOIN sys.parameters pMB ON o.object_id = pMB.object_id AND pMB.name = '@MinutesBack'
                         INNER JOIN sys.parameters pCDO ON o.object_id = pCDO.object_id AND pCDO.name = '@CheckDateOverride'
                         WHERE o.name = 'sp_BlitzCache')
+            OR OBJECT_ID('master.dbo.sp_BlitzCache') IS NOT NULL
             BEGIN
                 /* Get the most recent sp_BlitzCache execution before this one - don't use sp_BlitzFirst because user logs are added in there at any time */
                 SET @StringToExecute = N' IF EXISTS(SELECT * FROM '
