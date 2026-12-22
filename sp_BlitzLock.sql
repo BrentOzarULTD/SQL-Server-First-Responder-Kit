@@ -4453,15 +4453,28 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
                         CONVERT(varbinary(64), ds.sql_handle, 1),
                     ds.stmtstart,
                     ds.stmtend,
-                    dow.database_name,
-                    dow.database_id,
+                    /*
+                    A named module's sql_handle is already specific to its database (which may not be
+                    the session's current database). Only adhoc and unknown frames need a database match.
+                    */
+                    m.is_module,
+                    database_name =
+                        CASE WHEN m.is_module = 0 THEN dp.database_name END,
+                    database_id =
+                        CASE WHEN m.is_module = 0 THEN dp.database_id END,
                     query_xml =
                         MAX(TRY_CAST(dr.query_xml AS nvarchar(MAX)))
                 INTO #available_plans
                 FROM #deadlock_stack AS ds
-                JOIN #deadlock_owner_waiter AS dow
-                  ON dow.owner_id = ds.id
-                  AND dow.event_date = ds.event_date
+                CROSS APPLY
+                (
+                    SELECT
+                        is_module =
+                            CASE WHEN ds.proc_name LIKE N'%.%.%' THEN 1 ELSE 0 END
+                ) AS m
+                JOIN #deadlock_process AS dp
+                  ON  dp.id = ds.id
+                  AND dp.event_date = ds.event_date
                 JOIN #deadlock_results AS dr
                   ON  dr.id = ds.id
                   AND dr.event_date = ds.event_date
@@ -4470,8 +4483,9 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
                     CONVERT(varbinary(64), ds.sql_handle, 1),
                     ds.stmtstart,
                     ds.stmtend,
-                    dow.database_name,
-                    dow.database_id
+                    m.is_module,
+                    CASE WHEN m.is_module = 0 THEN dp.database_name END,
+                    CASE WHEN m.is_module = 0 THEN dp.database_id END
                 OPTION(RECOMPILE);
 
                 SELECT
@@ -4550,7 +4564,12 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
               
                 SELECT
                     ap.available_plans,
-                    ap.database_name,
+                    database_name =
+                        CASE
+                            WHEN ap.is_module = 1
+                            THEN DB_NAME(ap.plan_database_id)
+                            ELSE ap.database_name
+                        END,
                     query_text =
                         TRY_CAST(ap.query_xml AS xml),
                     ap.query_plan,
@@ -4608,14 +4627,16 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
                         c.total_rows,
                         c.query_plan,
                         c.max_worker_time_ms,
-                        c.max_elapsed_time_ms
+                        c.max_elapsed_time_ms,
+                        c.plan_database_id
                     FROM #available_plans AS ap
                     OUTER APPLY
                     (
                         SELECT
                             deqs.*,
                             query_plan =
-                                TRY_CAST(deps.query_plan AS xml)
+                                TRY_CAST(deps.query_plan AS xml),
+                            plan_database_id = deps.dbid
                         FROM #dm_exec_query_stats deqs
                         OUTER APPLY sys.dm_exec_text_query_plan
                         (
@@ -4624,7 +4645,7 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
                             deqs.statement_end_offset
                         ) AS deps
                         WHERE deqs.sql_handle = ap.sql_handle
-                        AND   deps.dbid = ap.database_id
+                        AND   (ap.is_module = 1 OR deps.dbid = ap.database_id)
                         AND   (ap.stmtstart IS NULL OR deqs.statement_start_offset = ap.stmtstart)
                         AND   (ap.stmtend   IS NULL OR deqs.statement_end_offset = ap.stmtend)
                     ) AS c
