@@ -1498,6 +1498,38 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
        
         IF @Debug = 1 BEGIN PRINT @extract_sql; END;
        
+        /* @lasttranstarted is local server time, so filter it with local dates */
+        IF  @TargetTimestampColumnName IS NULL
+        AND @xe IS NULL
+        AND @xd = 1
+        BEGIN
+            SELECT
+                @StartDate =
+                    DATEADD
+                    (
+                        MINUTE,
+                        DATEDIFF
+                        (
+                            MINUTE,
+                            GETUTCDATE(),
+                            SYSDATETIME()
+                        ),
+                        @StartDate
+                    ),
+                @EndDate =
+                    DATEADD
+                    (
+                        MINUTE,
+                        DATEDIFF
+                        (
+                            MINUTE,
+                            GETUTCDATE(),
+                            SYSDATETIME()
+                        ),
+                        @EndDate
+                    );
+        END;
+
         /* Execute the dynamic SQL */
         INSERT
             #deadlock_data
@@ -1541,7 +1573,19 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
 
         SELECT
             d1.deadlock_xml,
-            event_date = d1.deadlock_xml.value('(/deadlock/process-list/process/@lasttranstarted)[1]', 'datetime2'),
+            /*@lasttranstarted is local server time. Convert it to UTC, because event_date is treated as UTC from here on.*/
+            event_date =
+                DATEADD
+                (
+                    MINUTE,
+                    DATEDIFF
+                    (
+                        MINUTE,
+                        SYSDATETIME(),
+                        GETUTCDATE()
+                    ),
+                    d1.deadlock_xml.value('(/deadlock/process-list/process/@lasttranstarted)[1]', 'datetime2')
+                ),
             victim_id = d1.deadlock_xml.value('(/deadlock/victim-list/victimProcess/@id)[1]', 'nvarchar(256)'),
             is_parallel = d1.deadlock_xml.exist('/deadlock/resource-list/exchangeEvent'),
             is_parallel_batch = d1.deadlock_xml.exist('/deadlock/resource-list/SyncPoint'),
