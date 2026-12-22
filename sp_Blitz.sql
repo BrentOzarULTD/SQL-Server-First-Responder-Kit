@@ -2950,7 +2950,7 @@ BEGIN
 						SET @CrossDBCount = NULL;
 						IF CONVERT(INT, SERVERPROPERTY('EngineEdition')) <> 5 /* not Azure SQL DB */
 						BEGIN
-						EXEC sys.sp_executesql N'SELECT @r = ( SELECT COUNT(*)
+						EXEC sys.sp_executesql N'SELECT @r = ( SELECT COUNT(DISTINCT severity)
 							 FROM   msdb.dbo.sysalerts
 							 WHERE  severity BETWEEN 19 AND 25
 						   );',
