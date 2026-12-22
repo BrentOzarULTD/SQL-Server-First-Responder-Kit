@@ -324,6 +324,9 @@ BEGIN
                 @FinishSampleTimeWaitFor = DATEADD(ss, @Seconds, CASE WHEN SERVERPROPERTY('EngineEdition') = 5 THEN GETUTCDATE() ELSE GETDATE() END);
 
 
+    /* With @Seconds = 0, the sample starts at server startup, so log with the time of this run instead */
+    DECLARE @OutputCheckDate DATETIMEOFFSET = CASE WHEN @Seconds = 0 THEN @FinishSampleTime ELSE @StartSampleTime END;
+
 	SELECT @logical_processors = COUNT(*)
 		FROM sys.dm_os_schedulers
 		WHERE status = 'VISIBLE ONLINE';
@@ -1530,7 +1533,7 @@ BEGIN
 						WHERE  QUOTENAME([name]) = @OutputDatabaseName)
 	BEGIN
 		RAISERROR('Logging sp_BlitzWho to table',10,1) WITH NOWAIT;
-		EXEC sp_BlitzWho @OutputDatabaseName = @UnquotedOutputDatabaseName, @OutputSchemaName = @UnquotedOutputSchemaName, @OutputTableName = @OutputTableNameBlitzWho, @CheckDateOverride = @StartSampleTime, @OutputTableRetentionDays = @OutputTableRetentionDays;
+		EXEC sp_BlitzWho @OutputDatabaseName = @UnquotedOutputDatabaseName, @OutputSchemaName = @UnquotedOutputSchemaName, @OutputTableName = @OutputTableNameBlitzWho, @CheckDateOverride = @OutputCheckDate, @OutputTableRetentionDays = @OutputTableRetentionDays;
 	END
 
 	RAISERROR('Beginning investigatory queries',10,1) WITH NOWAIT;
@@ -4125,7 +4128,7 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
                         @OutputDatabaseName = @UnquotedOutputDatabaseName,
                         @OutputSchemaName = @UnquotedOutputSchemaName,
                         @OutputTableName = @OutputTableNameBlitzCache,
-                        @CheckDateOverride = @StartSampleTime,
+                        @CheckDateOverride = @OutputCheckDate,
                         @SortOrder = 'all',
                         @SkipAnalysis = @BlitzCacheSkipAnalysis,
                         @MinutesBack = @BlitzCacheMinutesBack,
@@ -4140,7 +4143,7 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
                         @OutputDatabaseName = @UnquotedOutputDatabaseName,
                         @OutputSchemaName = @UnquotedOutputSchemaName,
                         @OutputTableName = @OutputTableNameBlitzCache,
-                        @CheckDateOverride = @StartSampleTime,
+                        @CheckDateOverride = @OutputCheckDate,
                         @SortOrder = 'all',
                         @SkipAnalysis = @BlitzCacheSkipAnalysis,
                         @MinutesBack = @BlitzCacheMinutesBack,
@@ -4268,7 +4271,7 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
 		
 		EXEC sp_executesql @StringToExecute,
 			N'@SrvName NVARCHAR(128), @CheckDate datetimeoffset',
-			@LocalServerName, @StartSampleTime;
+			@LocalServerName, @OutputCheckDate;
 
         /* Delete history older than @OutputTableRetentionDays */
         SET @StringToExecute = N' IF EXISTS(SELECT * FROM '
@@ -4323,7 +4326,7 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
 		
 		EXEC sp_executesql @StringToExecute,
 			N'@SrvName NVARCHAR(128), @CheckDate datetimeoffset',
-			@LocalServerName, @StartSampleTime;
+			@LocalServerName, @OutputCheckDate;
     END;
     ELSE IF (SUBSTRING(@OutputTableName, 2, 1) = '#')
     BEGIN
@@ -4456,7 +4459,7 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
 
 		EXEC sp_executesql @StringToExecute,
 			N'@SrvName NVARCHAR(128), @CheckDate datetimeoffset',
-			@LocalServerName, @StartSampleTime;
+			@LocalServerName, @OutputCheckDate;
 
         /* Delete history older than @OutputTableRetentionDays */
         SET @StringToExecute = N' IF EXISTS(SELECT * FROM '
@@ -4504,7 +4507,7 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
 
 		EXEC sp_executesql @StringToExecute,
 			N'@SrvName NVARCHAR(128), @CheckDate datetimeoffset',
-			@LocalServerName, @StartSampleTime;
+			@LocalServerName, @OutputCheckDate;
     END;
     ELSE IF (SUBSTRING(@OutputTableNameFileStats, 2, 1) = '#')
     BEGIN
@@ -4755,7 +4758,7 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
 
 		EXEC sp_executesql @StringToExecute,
 			N'@SrvName NVARCHAR(128), @CheckDate datetimeoffset',
-			@LocalServerName, @StartSampleTime;
+			@LocalServerName, @OutputCheckDate;
 
         /* Delete history older than @OutputTableRetentionDays */
         SET @StringToExecute = N' IF EXISTS(SELECT * FROM '
@@ -4798,7 +4801,7 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
 
 		EXEC sp_executesql @StringToExecute,
 			N'@SrvName NVARCHAR(128), @CheckDate datetimeoffset',
-			@LocalServerName, @StartSampleTime;
+			@LocalServerName, @OutputCheckDate;
     END;
     ELSE IF (SUBSTRING(@OutputTableNamePerfmonStats, 2, 1) = '#')
     BEGIN
@@ -4930,7 +4933,7 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
 
 		EXEC sp_executesql @StringToExecute,
 			N'@SrvName NVARCHAR(128), @CheckDate datetimeoffset',
-			@LocalServerName, @StartSampleTime;
+			@LocalServerName, @OutputCheckDate;
 
         /* Delete history older than @OutputTableRetentionDays */
         SET @StringToExecute = N' IF EXISTS(SELECT * FROM '
@@ -4968,7 +4971,7 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
 
 		EXEC sp_executesql @StringToExecute,
 			N'@SrvName NVARCHAR(128), @CheckDate datetimeoffset',
-			@LocalServerName, @StartSampleTime;
+			@LocalServerName, @OutputCheckDate;
     END;
     ELSE IF (SUBSTRING(@OutputTableNameWaitStats, 2, 1) = '#')
     BEGIN
