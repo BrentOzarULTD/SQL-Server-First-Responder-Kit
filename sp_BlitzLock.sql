@@ -1022,7 +1022,6 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
     (
             @Azure = 1
         AND @TargetSessionType IS NULL
-        AND LOWER(@TargetSessionType) <> N'table'
     )
     BEGIN
     RAISERROR('@TargetSessionType is NULL, assigning for Azure instance', 0, 1) WITH NOWAIT;
