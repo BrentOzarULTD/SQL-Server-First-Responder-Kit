@@ -2969,12 +2969,12 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
                 CONVERT
                 (
                     nvarchar(10),
-                    COUNT_BIG(DISTINCT ds.id)
+                    COUNT_BIG(DISTINCT ds.event_date)
                 ) +
                 N' deadlocks.',
             sort_order = 
                 ROW_NUMBER()
-                OVER (ORDER BY COUNT_BIG(DISTINCT ds.id) DESC)
+                OVER (ORDER BY COUNT_BIG(DISTINCT ds.event_date) DESC)
         FROM #deadlock_stack AS ds
         JOIN #deadlock_process AS dp
           ON dp.id = ds.id
