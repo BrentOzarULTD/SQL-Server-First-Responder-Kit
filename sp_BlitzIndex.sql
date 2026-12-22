@@ -993,6 +993,8 @@ DROP TABLE IF EXISTS #dm_db_index_operational_stats;
 		  state_desc NVARCHAR(60) NULL,
 		  start_time DATETIME NOT NULL,
 		  last_pause_time DATETIME NULL,
+		  /* Per-database setting, not in the view */
+		  abort_duration_minutes INT NULL,
 		  total_execution_time INT NOT NULL,
 		  percent_complete FLOAT NOT NULL,
           page_count BIGINT NOT NULL,
@@ -3126,6 +3128,8 @@ OPTION (RECOMPILE);';
                       start_time, last_pause_time, total_execution_time, percent_complete, page_count )
                     EXEC sp_executesql @dsql, @params = N'@i_DatabaseName NVARCHAR(128)', @i_DatabaseName = @DatabaseName;
 
+                    SET @ResumableIndexesDisappearAfter = 0;
+
                     SET @dsql=N'SELECT @ResumableIndexesDisappearAfter = CAST(value AS INT) 
                         FROM ' + QUOTENAME(@DatabaseName) + N'.sys.database_scoped_configurations
 			            WHERE name = ''PAUSED_RESUMABLE_INDEX_ABORT_DURATION_MINUTES''
@@ -3134,6 +3138,10 @@ OPTION (RECOMPILE);';
 
                     IF @ResumableIndexesDisappearAfter IS NULL
                         SET @ResumableIndexesDisappearAfter = 0;
+
+                    UPDATE #IndexResumableOperations
+                    SET abort_duration_minutes = @ResumableIndexesDisappearAfter
+                    WHERE database_id = @DatabaseID;
 
             END TRY
                 BEGIN CATCH
@@ -4220,8 +4228,8 @@ BEGIN
                          ELSE N' after ' + CONVERT(NVARCHAR(30), iro.total_execution_time)
                               + N' minute(s). This blocks DDL, fails transactions needing table-level X locks, and can pile up ghosts.'
                     END +
-                    CASE WHEN @ResumableIndexesDisappearAfter > 0
-                        THEN N' Will be automatically removed by the database server at ' + CONVERT(NVARCHAR(50), (DATEADD(mi, @ResumableIndexesDisappearAfter, iro.last_pause_time)), 121) + N'. '
+                    CASE WHEN iro.abort_duration_minutes > 0
+                        THEN N' Will be automatically removed by the database server at ' + CONVERT(NVARCHAR(50), (DATEADD(mi, iro.abort_duration_minutes, iro.last_pause_time)), 121) + N'. '
                         ELSE N' Will not be automatically removed by the database server. '
                     END
                 ELSE N' which is an undocumented resumable index state description.'
@@ -4752,8 +4760,8 @@ BEGIN
                             ELSE N' after ' + CONVERT(NVARCHAR(30), iro.total_execution_time)
                                  + N' minute(s). This blocks DDL, fails transactions needing table-level X locks, and can pile up ghosts. '
                             END +
-                            CASE WHEN @ResumableIndexesDisappearAfter > 0
-                                THEN N' Will be automatically removed by the database server at ' + CONVERT(NVARCHAR(50), (DATEADD(mi, @ResumableIndexesDisappearAfter, iro.last_pause_time)), 121) + N'. '
+                            CASE WHEN iro.abort_duration_minutes > 0
+                                THEN N' Will be automatically removed by the database server at ' + CONVERT(NVARCHAR(50), (DATEADD(mi, iro.abort_duration_minutes, iro.last_pause_time)), 121) + N'. '
                                 ELSE N' Will not be automatically removed by the database server. '
                             END AS details,
                         N'Old index: ' + ISNULL(i.index_definition, N'not found. Either the index is new or you need @IncludeInactiveIndexes = 1') AS index_definition,
