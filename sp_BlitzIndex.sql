@@ -3126,6 +3126,8 @@ OPTION (RECOMPILE);';
       AND seg.row_count > 0
       AND seg.min_deep_data IS NULL
       AND seg.max_deep_data IS NULL
+      /* A segment where every row is NULL never gets deep data, even after a rebuild. */
+      AND NOT (seg.has_nulls = 1 AND seg.min_data_id = seg.null_value AND seg.max_data_id = seg.null_value)
       AND (
               (t.name IN (N''char'', N''varchar'', N''nchar'', N''nvarchar'', N''binary'', N''varbinary'') AND c.max_length <> -1)
            OR  t.name = N''uniqueidentifier''
