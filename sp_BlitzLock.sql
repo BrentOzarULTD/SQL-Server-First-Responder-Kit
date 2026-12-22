@@ -1535,9 +1535,10 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
             q.spid,
             q.database_id,
             database_name =
-                ISNULL
+                COALESCE
                 (
                     DB_NAME(q.database_id),
+                    q.current_database_name,
                     N'UNKNOWN'
                 ),
             q.current_database_name,
@@ -2052,6 +2053,19 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
 
         SET @d = CONVERT(varchar(40), GETDATE(), 109);
         RAISERROR('Finished at %s', 0, 1, @d) WITH NOWAIT;
+
+        /*Dropped databases: locks only carry the database id, so take the name from a process that was in that database*/
+        UPDATE
+            dow
+        SET
+            dow.database_name = dp.current_database_name
+        FROM #deadlock_owner_waiter AS dow
+        JOIN #deadlock_process AS dp
+          ON  dp.event_date = dow.event_date
+          AND dp.database_id = dow.database_id
+        WHERE dow.database_name = N'UNKNOWN'
+        AND   dp.current_database_name IS NOT NULL
+        OPTION(RECOMPILE);
 
         /*Add some nonsense*/
         ALTER TABLE
