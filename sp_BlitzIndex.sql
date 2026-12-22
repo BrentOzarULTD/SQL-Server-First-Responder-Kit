@@ -1763,8 +1763,19 @@ BEGIN TRY
 				@ErrorSeverity = 0, @ErrorState = ERROR_STATE();
 			RAISERROR (@msg,@ErrorSeverity, @ErrorState )WITH NOWAIT;
 
-			WHILE @@trancount > 0 
-				ROLLBACK;
+			/* This proc opens no transaction, so any open one is the caller's: never roll it back.
+			   If the error doomed it, we can't write anything else, so hand the error to the caller. */
+			IF XACT_STATE() = -1
+				THROW;
+
+			/* Checking lots of databases? Report this one as skipped, and move on to the next. */
+			IF @GetAllDatabases = 1
+			BEGIN
+				INSERT    #BlitzIndexResults ( Priority, check_id, findings_group, finding, database_name, URL, details, index_definition,
+				                                index_usage_summary, index_size_summary )
+				VALUES  ( 1, 0, 'Database Skipped', @DatabaseName, @DatabaseName, 'http://FirstResponderKit.org', @msg, '', '', '' );
+				GOTO SkipDatabase;
+			END;
 
 			RETURN;
 		END CATCH;
@@ -1891,7 +1902,7 @@ BEGIN TRY
                 CASE WHEN ( @IncludeInactiveIndexes = 0
                             AND @Mode IN (0, 4)
                             AND @TableName IS NULL )
-                     THEN N'AND ( us.user_seeks + us.user_scans + us.user_lookups + us.user_updates > 0 OR si.type = 9 )'
+                     THEN N'AND ( us.user_seeks + us.user_scans + us.user_lookups + us.user_updates > 0 OR si.type IN (3, 4, 9) OR si.is_hypothetical = 1 OR si.is_disabled = 1 )'
                      ELSE N''
                 END
         + N'OPTION    ( RECOMPILE );
@@ -3221,14 +3232,15 @@ BEGIN CATCH
         END;
 
         SELECT  @msg = @DatabaseName + N' database failed to process. ' + ERROR_MESSAGE(), @ErrorSeverity = ERROR_SEVERITY(), @ErrorState = ERROR_STATE();
+        /* Leave the caller's transaction alone, and pass along errors that doomed it */
+        IF XACT_STATE() = -1
+            THROW;
+
         RAISERROR (@msg,@ErrorSeverity, @ErrorState )WITH NOWAIT;
-        
-        
-        WHILE @@trancount > 0 
-            ROLLBACK;
 
         RETURN;
 END CATCH;
+ SkipDatabase:
  FETCH NEXT FROM c1 INTO @DatabaseName;
 END;
 DEALLOCATE c1;
@@ -6174,9 +6186,8 @@ BEGIN
                             N'' AS index_usage_summary,
                             ISNULL(sz.index_size_summary,'') AS index_size_summary
                     FROM    #IndexSanity AS i
-                    JOIN #IndexSanitySize sz ON i.index_sanity_id = sz.index_sanity_id
+                    LEFT JOIN #IndexSanitySize sz ON i.index_sanity_id = sz.index_sanity_id
                     WHERE i.is_XML = 1
-                    AND sz.total_reserved_MB >= CASE WHEN (@GetAllDatabases = 1 OR @Mode = 0) THEN @ThresholdMB ELSE sz.total_reserved_MB END
 					OPTION    ( RECOMPILE );
 
             RAISERROR(N'check_id 61: Columnstore indexes', 0,1) WITH NOWAIT;
@@ -6220,9 +6231,8 @@ BEGIN
                             i.index_usage_summary,
                             ISNULL(sz.index_size_summary,'') AS index_size_summary
                     FROM    #IndexSanity AS i
-                    JOIN #IndexSanitySize sz ON i.index_sanity_id = sz.index_sanity_id
+                    LEFT JOIN #IndexSanitySize sz ON i.index_sanity_id = sz.index_sanity_id
                     Where i.is_spatial = 1
-                    AND sz.total_reserved_MB >= CASE WHEN (@GetAllDatabases = 1 OR @Mode = 0) THEN @ThresholdMB ELSE sz.total_reserved_MB END
 					OPTION    ( RECOMPILE );
 
             RAISERROR(N'check_id 129: JSON indexes', 0,1) WITH NOWAIT;
