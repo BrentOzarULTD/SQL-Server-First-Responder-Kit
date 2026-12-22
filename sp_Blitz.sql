@@ -2143,13 +2143,11 @@ BEGIN
 										''Security'' AS FindingsGroup ,
 										''Stored Procedure Runs at Startup'' AS Finding ,
 										''https://www.brentozar.com/go/startup'' AS URL ,
-										( ''Stored procedure [master].[''
-										  + r.SPECIFIC_SCHEMA + ''].[''
-										  + r.SPECIFIC_NAME
-										  + ''] runs automatically when SQL Server starts up.  Make sure you know exactly what this stored procedure is doing, because it could pose a security risk.'' ) AS Details
-								FROM    master.INFORMATION_SCHEMA.ROUTINES r
-								WHERE   OBJECTPROPERTY(OBJECT_ID(ROUTINE_NAME),
-													   ''ExecIsStartup'') = 1;';
+										( ''Stored procedure [master].'' + QUOTENAME(s.name) + ''.'' + QUOTENAME(p.name)
+										  + '' runs automatically when SQL Server starts up. Make sure you know exactly what this stored procedure is doing, because it could pose a security risk.'' ) AS Details
+								FROM    master.sys.procedures p
+										INNER JOIN master.sys.schemas s ON p.schema_id = s.schema_id
+								WHERE   p.is_auto_executed = 1;';
 						END;
 					END;
 
