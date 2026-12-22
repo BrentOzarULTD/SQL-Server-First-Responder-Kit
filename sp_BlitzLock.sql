@@ -1642,7 +1642,7 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
                 id = ca.dp.value('@id', 'nvarchar(256)'),
                 spid = ca.dp.value('@spid', 'smallint'),
                 database_id = ca.dp.value('@currentdb', 'bigint'),
-                current_database_name = ca.dp.value('@currentdbname', 'nvarchar(256)'),
+                current_database_name = NULLIF(ca.dp.value('@currentdbname', 'nvarchar(256)'), N''),
                 priority = ca.dp.value('@priority', 'smallint'),
                 log_used = ca.dp.value('@logused', 'bigint'),
                 wait_resource = ca.dp.value('@waitresource', 'nvarchar(256)'),
@@ -2080,7 +2080,7 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
         JOIN #deadlock_process AS dp
           ON  dp.event_date = dow.event_date
           AND dp.database_id = dow.database_id
-        WHERE dow.database_name = N'UNKNOWN'
+        WHERE DB_NAME(dow.database_id) IS NULL
         AND   dp.current_database_name <> N''
         OPTION(RECOMPILE);
 
