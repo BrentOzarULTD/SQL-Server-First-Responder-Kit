@@ -8280,12 +8280,10 @@ IF NOT EXISTS ( SELECT  1
 								        WHERE   DatabaseName IS NULL AND CheckID = 74 ) /* Trace flags */
 							AND  @ProductVersionMajor > 12 /* The relevant column only exists in versions that support Query store */
 					        BEGIN
-								TRUNCATE TABLE #TemporaryDatabaseResults;
-						
 								IF @Debug IN (1, 2) RAISERROR('Running CheckId [%d].', 0, 1, 74) WITH NOWAIT;
 								
-								EXEC dbo.sp_ineachdb @suppress_quotename = 1, @command = 'USE [?]; SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED; IF EXISTS(SELECT * FROM sys.databases WHERE is_query_store_on = 1 AND database_id <> 3) INSERT INTO #TemporaryDatabaseResults (DatabaseName, Finding) VALUES (DB_NAME(), ''Yup'') OPTION (RECOMPILE);';
-								IF EXISTS (SELECT * FROM #TemporaryDatabaseResults) SET @QueryStoreInUse = 1;
+								/* sys.databases is server-wide, so there's no need to loop through the databases. */
+								IF EXISTS (SELECT * FROM sys.databases WHERE is_query_store_on = 1 AND database_id <> 3) SET @QueryStoreInUse = 1;
 					        END;
 
 						/* Non-Default Database Scoped Config - Github issue #598 */
