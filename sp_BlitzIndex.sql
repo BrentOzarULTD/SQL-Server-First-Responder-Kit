@@ -312,7 +312,7 @@ SET @SQLServerVersionDescription =
               END
             + ISNULL(@SQLServerEditionName, N'')
     END;
-SET @FilterMB=250;
+SET @FilterMB=500;
 SELECT @ScriptVersionName = 'sp_BlitzIndex(TM) v' + @Version + ' - ' + DATENAME(MM, @VersionDate) + ' ' + RIGHT('0'+DATENAME(DD, @VersionDate),2) + ', ' + DATENAME(YY, @VersionDate);
 SET @IgnoreDatabases = REPLACE(REPLACE(LTRIM(RTRIM(@IgnoreDatabases)), CHAR(10), ''), CHAR(13), '');
 
@@ -1041,6 +1041,13 @@ DROP TABLE IF EXISTS #dm_db_index_operational_stats;
             [object_id] INT NOT NULL,
             index_id INT NOT NULL,
             eligible_columns NVARCHAR(MAX) NULL
+        );
+
+        /* @Filter = 2: the objects that are big enough to report */
+        CREATE TABLE #FilterObjects
+        (
+            database_id INT NOT NULL,
+            [object_id] INT NOT NULL
         );
 
         CREATE TABLE #Ignore_Databases
@@ -2048,7 +2055,6 @@ BEGIN TRY
 			                             AND ps.index_id < 2 ) le
                     WHERE 1=1 
                     ' + CASE WHEN @ObjectID IS NOT NULL THEN N'AND so.object_id=' + CAST(@ObjectID AS NVARCHAR(30)) + N' ' ELSE N' ' END + N'
-                    ' + CASE WHEN @Filter = 2 THEN N'AND ps.reserved_page_count * 8./1024. > ' + CAST(@FilterMB AS NVARCHAR(5)) + N' ' ELSE N' ' END + N'
             GROUP BY ps.object_id, 
 								s.name,
                                 ps.index_id, 
@@ -2342,6 +2348,26 @@ BEGIN TRY
 			EXEC sp_executesql @dsql;
 		END;
 
+		/* @Filter = 2: only keep objects at or above @FilterMB, counting all of their partitions and indexes.
+		   Summed from unrounded page counts, and collected even when @SkipPartitions skips the partition details. */
+		IF @Filter = 2
+		BEGIN
+			SET @dsql = N'SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
+				SELECT @i_DatabaseID, COALESCE(NULLIF(it.parent_id, 0), ps.[object_id])
+				FROM ' + QUOTENAME(@DatabaseName) + N'.sys.dm_db_partition_stats AS ps
+				LEFT JOIN ' + QUOTENAME(@DatabaseName) + N'.sys.internal_tables AS it ON it.[object_id] = ps.[object_id]
+				GROUP BY COALESCE(NULLIF(it.parent_id, 0), ps.[object_id])
+				HAVING SUM(ps.reserved_page_count) >= @i_FilterMB * 128 /* 128 pages per MB */
+				OPTION (RECOMPILE);';
+			INSERT #FilterObjects (database_id, [object_id])
+			EXEC sp_executesql @dsql, N'@i_DatabaseID INT, @i_FilterMB INT', @i_DatabaseID = @DatabaseID, @i_FilterMB = @FilterMB;
+
+			DELETE ips
+			FROM #IndexPartitionSanity ips
+			WHERE NOT EXISTS (SELECT 1 FROM #FilterObjects f
+								WHERE f.database_id = ips.database_id AND f.[object_id] = ips.[object_id]);
+		END;
+
 		IF @Mode NOT IN(1, 2)
 		BEGIN
         RAISERROR (N'Inserting data into #MissingIndexes',0,1) WITH NOWAIT;
@@ -2616,6 +2642,13 @@ OPTION (RECOMPILE);';
                                     inequality_columns, included_columns, equality_columns_with_data_type, inequality_columns_with_data_type, 
                                     included_columns_with_data_type, sample_query_plan)
         EXEC sp_executesql @dsql, @params = N'@i_DatabaseName NVARCHAR(128)', @i_DatabaseName = @DatabaseName;
+
+		/* Drop requests on objects under @FilterMB too, before the top 20 are ranked */
+		IF @Filter = 2
+			DELETE mi
+			FROM #MissingIndexes mi
+			WHERE NOT EXISTS (SELECT 1 FROM #FilterObjects f
+								WHERE f.database_id = mi.database_id AND f.[object_id] = mi.[object_id]);
 		END;
 
         SET @dsql = N'
