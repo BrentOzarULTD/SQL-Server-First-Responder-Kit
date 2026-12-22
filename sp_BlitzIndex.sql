@@ -838,7 +838,8 @@ DROP TABLE IF EXISTS #dm_db_index_operational_stats;
             parent_fk_columns NVARCHAR(MAX),
             referenced_fk_columns NVARCHAR(MAX),
             update_referential_action_desc NVARCHAR(16),
-            delete_referential_action_desc NVARCHAR(60)
+            delete_referential_action_desc NVARCHAR(60),
+            referenced_index_id INT
         );
 
         CREATE TABLE #UnindexedForeignKeys 
@@ -2670,7 +2671,8 @@ OPTION (RECOMPILE);';
 				parent.fk_columns,
 				referenced.fk_columns,
 				[update_referential_action_desc],
-				[delete_referential_action_desc]
+				[delete_referential_action_desc],
+				fk.key_index_id
 			FROM ' + QUOTENAME(@DatabaseName) + N'.sys.foreign_keys fk
 			JOIN ' + QUOTENAME(@DatabaseName) + N'.sys.objects fk_object ON fk.object_id=fk_object.object_id
 			JOIN ' + QUOTENAME(@DatabaseName) + N'.sys.objects parent_object ON fk.parent_object_id=parent_object.object_id
@@ -2718,7 +2720,7 @@ OPTION (RECOMPILE);';
             END;
         INSERT  #ForeignKeys ( [database_id], [database_name], [schema_name], foreign_key_name, parent_object_id,parent_object_name, referenced_object_id, referenced_object_name,
                                 is_disabled, is_not_trusted, is_not_for_replication, parent_fk_columns, referenced_fk_columns,
-                                [update_referential_action_desc], [delete_referential_action_desc] )
+                                [update_referential_action_desc], [delete_referential_action_desc], referenced_index_id )
                 EXEC sp_executesql @dsql, @params = N'@i_DatabaseName NVARCHAR(128)', @i_DatabaseName = @DatabaseName;
 
         IF @ObjectID IS NOT NULL AND @ShowColumnstoreOnly = 0
@@ -3534,7 +3536,7 @@ FROM #IndexSanity s
 JOIN #ForeignKeys fk ON 
     s.object_id=fk.referenced_object_id
     AND s.database_id=fk.database_id
-    AND LEFT(s.key_column_names,LEN(fk.referenced_fk_columns)) = fk.referenced_fk_columns;
+    AND s.index_id = fk.referenced_index_id;
 
 RAISERROR (N'Update index_secret on #IndexSanity for NC indexes.',0,1) WITH NOWAIT;
 UPDATE nc 
@@ -3587,7 +3589,7 @@ SELECT
                     N' ADD CONSTRAINT ' +
                     QUOTENAME(index_name) + 
                     N' PRIMARY KEY ' + 
-                    CASE WHEN index_id=1 THEN N'CLUSTERED (' ELSE N'(' END +
+                    CASE WHEN index_id=1 THEN N'CLUSTERED (' ELSE N'NONCLUSTERED (' END +
                     key_column_names_with_sort_order_no_types + N' )' 
 				WHEN is_unique_constraint = 1 AND is_primary_key = 0
 				THEN
@@ -4594,6 +4596,10 @@ BEGIN
 						IF NOT EXISTS(SELECT * FROM @@@OutputServerName@@@.@@@OutputDatabaseName@@@.INFORMATION_SCHEMA.COLUMNS WHERE QUOTENAME(TABLE_SCHEMA) = N''@@@OutputSchemaName@@@''
 										AND QUOTENAME(TABLE_NAME) = N''@@@OutputTableName@@@'' AND QUOTENAME(COLUMN_NAME) = ''[total_forwarded_fetch_count]'')
 							EXEC @@@OutputServerName@@@.@@@OutputDatabaseName@@@.dbo.sp_executesql N''ALTER TABLE @@@OutputSchemaName@@@.@@@OutputTableName@@@ ADD [total_forwarded_fetch_count] BIGINT''
+						/* Widen Mode 1 tables created by older versions */
+						IF EXISTS(SELECT * FROM @@@OutputServerName@@@.@@@OutputDatabaseName@@@.INFORMATION_SCHEMA.COLUMNS WHERE QUOTENAME(TABLE_SCHEMA) = N''@@@OutputSchemaName@@@''
+										AND QUOTENAME(TABLE_NAME) = N''@@@OutputTableName@@@'' AND QUOTENAME(COLUMN_NAME) = ''[max_table_row_count]'' AND DATA_TYPE = ''int'')
+							EXEC @@@OutputServerName@@@.@@@OutputDatabaseName@@@.dbo.sp_executesql N''ALTER TABLE @@@OutputSchemaName@@@.@@@OutputTableName@@@ ALTER COLUMN [max_table_row_count] BIGINT''
 					END';
 	
 				SET @StringToExecute = REPLACE(@StringToExecute, '@@@OutputServerName@@@.', CASE WHEN @AzureSQLDB = 1 THEN N'' ELSE @OutputServerName + N'.' END);
@@ -6385,16 +6391,19 @@ BEGIN
 
             RAISERROR(N'check_id 69: Column collation does not match database collation', 0,1) WITH NOWAIT;
                 WITH count_columns AS (
-                            SELECT [object_id],
-								   database_id,
-								   schema_name,
+                            SELECT ic.[object_id],
+								   ic.database_id,
+								   ic.schema_name,
+								   d.collation_name AS database_collation,
                                    COUNT(*) AS column_count
                             FROM #IndexColumns ic
-                            WHERE index_id IN (1,0) /*Heap or clustered only*/
-                            AND collation_name <> @collation
-                            GROUP BY [object_id],
-								     database_id,
-								     schema_name
+                            JOIN sys.databases d ON d.database_id = ic.database_id
+                            WHERE ic.index_id IN (1,0) /*Heap or clustered only*/
+                            AND ic.collation_name COLLATE DATABASE_DEFAULT <> d.collation_name COLLATE DATABASE_DEFAULT
+                            GROUP BY ic.[object_id],
+								     ic.database_id,
+								     ic.schema_name,
+								     d.collation_name
                             )
                 INSERT    #BlitzIndexResults ( check_id, index_sanity_id, Priority, findings_group, finding, [database_name], URL, details, index_definition,
                                                secret_columns, index_usage_summary, index_size_summary )
@@ -6409,7 +6418,7 @@ BEGIN
                                     + N' has ' + CAST(column_count AS NVARCHAR(20))
                                     + N' column' + CASE WHEN column_count > 1 THEN 's' ELSE '' END
                                     + N' with a different collation than the db collation of '
-                                    + @collation    AS details,
+                                    + cc.database_collation    AS details,
                                 i.index_definition,
                                 secret_columns, 
                                 ISNULL(i.index_usage_summary,''),
@@ -7087,7 +7096,7 @@ BEGIN
 									[partitioned_gb] NUMERIC(29,1),
 									[filtered_index_count] INT,
 									[indexed_view_count] INT,
-									[max_table_row_count] INT,
+									[max_table_row_count] BIGINT,
 									[max_table_gb] NUMERIC(29,1),
 									[max_nc_index_gb] NUMERIC(29,1),
 									[table_count_over_1gb] INT,
