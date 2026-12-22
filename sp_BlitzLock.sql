@@ -67,7 +67,7 @@ BEGIN
 
         @EndDate: The date you want to stop searching on, defaults to current date
 
-        @ObjectName: If you want to filter to a specific able.
+        @ObjectName: If you want to filter to a specific table.
                      The object name has to be fully qualified ''Database.Schema.Table''
 
         @StoredProcName: If you want to search for a single stored proc
@@ -105,7 +105,11 @@ BEGIN
         @TargetTimestampColumnName: The name of the datetime column for filtering by date range (optional)
 
         /*Output options*/
-        @SkipExecutionPlans: Set to 1 to skip the execution plans result set and return only the findings rollup
+        @SkipExecutionPlans: Set to 1 to skip the execution plans result set. The deadlocks and the findings rollup are still returned
+
+        @VictimsOnly: Set to 1 to show only deadlock victims in the first result set
+
+        @ExportToExcel: Set to 1 to return plain text instead of XML columns, for pasting into a spreadsheet
 
 
     To learn more, visit http://FirstResponderKit.org where you can download new
@@ -1494,6 +1498,38 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
        
         IF @Debug = 1 BEGIN PRINT @extract_sql; END;
        
+        /* @lasttranstarted is local server time, so filter it with local dates */
+        IF  @TargetTimestampColumnName IS NULL
+        AND @xe IS NULL
+        AND @xd = 1
+        BEGIN
+            SELECT
+                @StartDate =
+                    DATEADD
+                    (
+                        MINUTE,
+                        DATEDIFF
+                        (
+                            MINUTE,
+                            GETUTCDATE(),
+                            SYSDATETIME()
+                        ),
+                        @StartDate
+                    ),
+                @EndDate =
+                    DATEADD
+                    (
+                        MINUTE,
+                        DATEDIFF
+                        (
+                            MINUTE,
+                            GETUTCDATE(),
+                            SYSDATETIME()
+                        ),
+                        @EndDate
+                    );
+        END;
+
         /* Execute the dynamic SQL */
         INSERT
             #deadlock_data
@@ -1537,7 +1573,19 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
 
         SELECT
             d1.deadlock_xml,
-            event_date = d1.deadlock_xml.value('(/deadlock/process-list/process/@lasttranstarted)[1]', 'datetime2'),
+            /*@lasttranstarted is local server time. Convert it to UTC, because event_date is treated as UTC from here on.*/
+            event_date =
+                DATEADD
+                (
+                    MINUTE,
+                    DATEDIFF
+                    (
+                        MINUTE,
+                        SYSDATETIME(),
+                        GETUTCDATE()
+                    ),
+                    d1.deadlock_xml.value('(/deadlock/process-list/process/@lasttranstarted)[1]', 'datetime2')
+                ),
             victim_id = d1.deadlock_xml.value('(/deadlock/victim-list/victimProcess/@id)[1]', 'nvarchar(256)'),
             is_parallel = d1.deadlock_xml.exist('/deadlock/resource-list/exchangeEvent'),
             is_parallel_batch = d1.deadlock_xml.exist('/deadlock/resource-list/SyncPoint'),
@@ -1564,9 +1612,10 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
             q.spid,
             q.database_id,
             database_name =
-                ISNULL
+                COALESCE
                 (
                     DB_NAME(q.database_id),
+                    NULLIF(q.current_database_name, N''),
                     N'UNKNOWN'
                 ),
             q.current_database_name,
@@ -1637,7 +1686,7 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
                 id = ca.dp.value('@id', 'nvarchar(256)'),
                 spid = ca.dp.value('@spid', 'smallint'),
                 database_id = ca.dp.value('@currentdb', 'bigint'),
-                current_database_name = ca.dp.value('@currentdbname', 'nvarchar(256)'),
+                current_database_name = NULLIF(ca.dp.value('@currentdbname', 'nvarchar(256)'), N''),
                 priority = ca.dp.value('@priority', 'smallint'),
                 log_used = ca.dp.value('@logused', 'bigint'),
                 wait_resource = ca.dp.value('@waitresource', 'nvarchar(256)'),
@@ -1681,12 +1730,13 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
             proc_name = ca.dp.value('@procname', 'nvarchar(1024)'),
             sql_handle = ca.dp.value('@sqlhandle', 'nvarchar(131)'),
             stmtstart = ca.dp.value('@stmtstart', 'int'),
-            stmtend = ca.dp.value('@stmtend', 'int')
+            stmtend = ca.dp.value('@stmtend', 'int'),
+            /*1 = the innermost frame, which is the statement that was running*/
+            frame_number = ca.dp.value('let $f := . return count(../frame[. << $f]) + 1', 'int')
         INTO #deadlock_stack
         FROM #deadlock_process AS dp
         CROSS APPLY dp.process_xml.nodes('//executionStack/frame') AS ca(dp)
-        WHERE (ca.dp.exist('@procname[. = sql:variable("@StoredProcName")]') = 1 OR @StoredProcName IS NULL)
-        AND    ca.dp.exist('@sqlhandle[ .= "0x0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"]') = 0
+        WHERE  ca.dp.exist('@sqlhandle[ .= "0x0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"]') = 0
         OPTION(RECOMPILE);
 
         SET @d = CONVERT(varchar(40), GETDATE(), 109);
@@ -1773,7 +1823,6 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
                 dr = ca.dr.query('.')
             FROM #deadlock_resource AS dr
             CROSS APPLY dr.resource_xml.nodes('//resource-list/objectlock') AS ca(dr)
-            WHERE (ca.dr.exist('@objectname[. = sql:variable("@ObjectName")]') = 1 OR @ObjectName IS NULL)
         ) AS ca
         CROSS APPLY ca.dr.nodes('//waiter-list/waiter') AS w(l)
         CROSS APPLY ca.dr.nodes('//owner-list/owner') AS o(l)
@@ -1818,7 +1867,6 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
                 dr = ca.dr.query('.')
             FROM #deadlock_resource AS dr
             CROSS APPLY dr.resource_xml.nodes('//resource-list/pagelock') AS ca(dr)
-            WHERE (ca.dr.exist('@objectname[. = sql:variable("@ObjectName")]') = 1 OR @ObjectName IS NULL)
         ) AS ca
         CROSS APPLY ca.dr.nodes('//waiter-list/waiter') AS w(l)
         CROSS APPLY ca.dr.nodes('//owner-list/owner') AS o(l)
@@ -1863,7 +1911,6 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
                 dr = ca.dr.query('.')
             FROM #deadlock_resource AS dr
             CROSS APPLY dr.resource_xml.nodes('//resource-list/keylock') AS ca(dr)
-            WHERE (ca.dr.exist('@objectname[. = sql:variable("@ObjectName")]') = 1 OR @ObjectName IS NULL)
         ) AS ca
         CROSS APPLY ca.dr.nodes('//waiter-list/waiter') AS w(l)
         CROSS APPLY ca.dr.nodes('//owner-list/owner') AS o(l)
@@ -1908,7 +1955,6 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
                 dr = ca.dr.query('.')
             FROM #deadlock_resource AS dr
             CROSS APPLY dr.resource_xml.nodes('//resource-list/ridlock') AS ca(dr)
-            WHERE (ca.dr.exist('@objectname[. = sql:variable("@ObjectName")]') = 1 OR @ObjectName IS NULL)
         ) AS ca
         CROSS APPLY ca.dr.nodes('//waiter-list/waiter') AS w(l)
         CROSS APPLY ca.dr.nodes('//owner-list/owner') AS o(l)
@@ -1953,7 +1999,6 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
                 dr = ca.dr.query('.')
             FROM #deadlock_resource AS dr
             CROSS APPLY dr.resource_xml.nodes('//resource-list/rowgrouplock') AS ca(dr)
-            WHERE (ca.dr.exist('@objectname[. = sql:variable("@ObjectName")]') = 1 OR @ObjectName IS NULL)
         ) AS ca
         CROSS APPLY ca.dr.nodes('//waiter-list/waiter') AS w(l)
         CROSS APPLY ca.dr.nodes('//owner-list/owner') AS o(l)
@@ -2082,6 +2127,7 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
                     ROW_NUMBER() OVER
                     (
                         PARTITION BY
+                            drp.event_date,
                             drp.owner_id,
                             drp.waiter_id
                         ORDER BY
@@ -2108,6 +2154,19 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
 
         SET @d = CONVERT(varchar(40), GETDATE(), 109);
         RAISERROR('Finished at %s', 0, 1, @d) WITH NOWAIT;
+
+        /*Dropped databases: locks only carry the database id, so take the name from a process that was in that database*/
+        UPDATE
+            dow
+        SET
+            dow.database_name = dp.current_database_name
+        FROM #deadlock_owner_waiter AS dow
+        JOIN #deadlock_process AS dp
+          ON  dp.event_date = dow.event_date
+          AND dp.database_id = dow.database_id
+        WHERE DB_NAME(dow.database_id) IS NULL
+        AND   dp.current_database_name <> N''
+        OPTION(RECOMPILE);
 
         /*Add some nonsense*/
         ALTER TABLE
@@ -2152,7 +2211,7 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
             dp.waiter_mode = dow.waiter_mode
         FROM #deadlock_process AS dp
         JOIN #deadlock_owner_waiter AS dow
-          ON  dp.victim_id = dow.waiter_id
+          ON  dp.id = dow.waiter_id
           AND dp.event_date = dow.event_date
         WHERE dp.is_victim = 1
         OPTION(RECOMPILE);
@@ -2258,10 +2317,14 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
             dp.client_app =
                 CASE
                     WHEN dp.client_app LIKE N'SQLAgent - %'
-                    THEN N'SQLAgent - Job: ' +
-                         aj.job_name +
-                         N' Step: ' +
-                         aj.step_name
+                    THEN ISNULL
+                         (
+                             N'SQLAgent - Job: ' +
+                             aj.job_name +
+                             N' Step: ' +
+                             aj.step_name,
+                             dp.client_app
+                         )
                     ELSE dp.client_app
                 END
         FROM #deadlock_process AS dp
@@ -2298,25 +2361,46 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
             (
                 SELECT
                     1/0
-                FROM #deadlock_process AS dp
-                WHERE dp.database_id = DB_ID()
+                FROM #deadlock_owner_waiter AS dow
+                WHERE dow.database_id = DB_ID()
             )
             BEGIN
                 SELECT
-                    database_id =
-                        DB_ID(),
+                    DB_ID(),
                     p.partition_id,
-                    schema_name =
-                        s.name,
-                    table_name =
-                        t.name
+                    s.name,
+                    t.name
                 FROM sys.partitions p
                 JOIN sys.tables t
                   ON t.object_id = p.object_id
                 JOIN sys.schemas s
                   ON s.schema_id = t.schema_id
-                WHERE s.name IS NOT NULL
-                AND   t.name IS NOT NULL
+                WHERE p.partition_id IN
+                      (
+                          SELECT
+                              dow.associatedObjectId
+                          FROM #deadlock_owner_waiter AS dow
+                          WHERE dow.database_id = DB_ID()
+                      )
+
+                UNION ALL
+
+                /*For object locks, associatedObjectId is the object_id*/
+                SELECT
+                    DB_ID(),
+                    t.object_id,
+                    s.name,
+                    t.name
+                FROM sys.tables t
+                JOIN sys.schemas s
+                  ON s.schema_id = t.schema_id
+                WHERE t.object_id IN
+                      (
+                          SELECT
+                              dow.associatedObjectId
+                          FROM #deadlock_owner_waiter AS dow
+                          WHERE dow.database_id = DB_ID()
+                      )
                 OPTION(RECOMPILE);
             END;
             ';
@@ -2351,8 +2435,32 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
               ON t.object_id = p.object_id
             JOIN sys.schemas s
               ON s.schema_id = t.schema_id
-            WHERE s.name IS NOT NULL
-            AND   t.name IS NOT NULL
+            WHERE p.partition_id IN
+                  (
+                      SELECT
+                          dow.associatedObjectId
+                      FROM #deadlock_owner_waiter AS dow
+                      WHERE dow.database_id = DB_ID()
+                  )
+
+            UNION ALL
+
+            /*For object locks, associatedObjectId is the object_id*/
+            SELECT
+                DB_ID(),
+                t.object_id,
+                s.name,
+                t.name
+            FROM sys.tables t
+            JOIN sys.schemas s
+              ON s.schema_id = t.schema_id
+            WHERE t.object_id IN
+                  (
+                      SELECT
+                          dow.associatedObjectId
+                      FROM #deadlock_owner_waiter AS dow
+                      WHERE dow.database_id = DB_ID()
+                  )
             OPTION(RECOMPILE);
 
             SET @d = CONVERT(varchar(40), GETDATE(), 109);
@@ -2368,6 +2476,110 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
         SELECT
             @StartDate = @StartDateOriginal,
             @EndDate = @EndDateOriginal;
+
+        /*
+        Apply @ObjectName, @StoredProcName, and @DeadlockType to whole deadlocks, and make the
+        other filters carry through, so the results and the findings cover the same deadlocks
+        */
+        DELETE
+            ds
+        FROM #deadlock_stack AS ds
+        WHERE NOT EXISTS
+        (
+            SELECT
+                1/0
+            FROM #deadlock_process AS dp
+            WHERE dp.event_date = ds.event_date
+            AND   dp.id = ds.id
+        )
+        OPTION(RECOMPILE);
+
+        DELETE
+            dp
+        FROM #deadlock_process AS dp
+        WHERE
+        (
+            @ObjectName IS NOT NULL
+            AND NOT EXISTS
+            (
+                SELECT
+                    1/0
+                FROM #deadlock_owner_waiter AS dow
+                WHERE dow.event_date = dp.event_date
+                AND   dow.object_name = @ObjectName
+            )
+        )
+        OR
+        (
+            @StoredProcName IS NOT NULL
+            AND NOT EXISTS
+            (
+                SELECT
+                    1/0
+                FROM #deadlock_stack AS ds
+                WHERE ds.event_date = dp.event_date
+                AND   ds.proc_name = @StoredProcName
+            )
+        )
+        OR
+        (
+            @DeadlockType IS NOT NULL
+            AND @DeadlockType <>
+                CASE
+                    WHEN dp.is_parallel = 1
+                    THEN N'Parallel Deadlock'
+                    ELSE N'Regular Deadlock'
+                END
+        )
+        OPTION(RECOMPILE);
+
+        DELETE
+            dow
+        FROM #deadlock_owner_waiter AS dow
+        WHERE NOT EXISTS
+        (
+            SELECT
+                1/0
+            FROM #deadlock_process AS dp
+            WHERE dp.event_date = dow.event_date
+        )
+        OPTION(RECOMPILE);
+
+        DELETE
+            ds
+        FROM #deadlock_stack AS ds
+        WHERE NOT EXISTS
+        (
+            SELECT
+                1/0
+            FROM #deadlock_process AS dp
+            WHERE dp.event_date = ds.event_date
+        )
+        OPTION(RECOMPILE);
+
+        DELETE
+            drp
+        FROM #deadlock_resource_parallel AS drp
+        WHERE NOT EXISTS
+        (
+            SELECT
+                1/0
+            FROM #deadlock_process AS dp
+            WHERE dp.event_date = drp.event_date
+        )
+        OPTION(RECOMPILE);
+
+        DELETE
+            aj
+        FROM #agent_job AS aj
+        WHERE NOT EXISTS
+        (
+            SELECT
+                1/0
+            FROM #deadlock_process AS dp
+            WHERE dp.event_date = aj.event_date
+        )
+        OPTION(RECOMPILE);
 
         /*Check 1 is deadlocks by database*/
         SET @d = CONVERT(varchar(40), GETDATE(), 109);
@@ -2793,16 +3005,11 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
             SELECT
                 dp.database_name,
                 dow.object_name,
-                lock =
-                    CASE
-                        WHEN CHARINDEX(N':', dp.wait_resource) > 0
-                        THEN LEFT(dp.wait_resource, CHARINDEX(N':', dp.wait_resource) - 1)
-                        ELSE dp.wait_resource
-                    END,
+                lock = dow.lock_type,
                 lock_count = CONVERT(nvarchar(20), COUNT_BIG(DISTINCT dp.event_date))
             FROM #deadlock_process AS dp
             JOIN #deadlock_owner_waiter AS dow
-              ON (dp.id = dow.owner_id OR dp.victim_id = dow.waiter_id)
+              ON (dp.id = dow.owner_id OR dp.id = dow.waiter_id)
              AND dp.event_date = dow.event_date
             WHERE (dp.database_name = @DatabaseName OR @DatabaseName IS NULL)
               AND (dp.event_date >= @StartDate OR @StartDate IS NULL)
@@ -2815,11 +3022,7 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
             GROUP BY
                 dp.database_name,
                 dow.object_name,
-                CASE
-                    WHEN CHARINDEX(N':', dp.wait_resource) > 0
-                    THEN LEFT(dp.wait_resource, CHARINDEX(N':', dp.wait_resource) - 1)
-                    ELSE dp.wait_resource
-                END
+                dow.lock_type
         )
         INSERT #deadlock_findings WITH (TABLOCKX)
         (
@@ -2937,7 +3140,6 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
         AND (dow.database_id = @DatabaseId OR @DatabaseName IS NULL)
         AND (dow.event_date >= @StartDate OR @StartDate IS NULL)
         AND (dow.event_date < @EndDate OR @EndDate IS NULL)
-        AND (dow.object_name = @StoredProcName OR @StoredProcName IS NULL)
         AND ds.proc_name NOT LIKE 'Unknown%'
         OPTION(RECOMPILE);
 
@@ -3006,7 +3208,6 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
             AND (dow.database_id = @DatabaseId OR @DatabaseName IS NULL)
             AND (dow.event_date >= @StartDate OR @StartDate IS NULL)
             AND (dow.event_date < @EndDate OR @EndDate IS NULL)
-            AND (dow.object_name = @StoredProcName OR @StoredProcName IS NULL)
             OPTION(RECOMPILE);
 
             RAISERROR('Finished at %s', 0, 1, @d) WITH NOWAIT;
@@ -3482,10 +3683,14 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
             database_name =
                 DB_NAME(aj.database_id),
             object_name =
-                N'SQLAgent - Job: ' +
-                aj.job_name +
-                N' Step: ' +
-                aj.step_name,
+                ISNULL
+                (
+                    N'SQLAgent - Job: ' +
+                    aj.job_name +
+                    N' Step: ' +
+                    aj.step_name,
+                    aj.client_app
+                ),
             finding_group = N'Agent Job Deadlocks',
             finding =
                 N'There have been ' +
@@ -3498,7 +3703,8 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
         GROUP BY
             DB_NAME(aj.database_id),
             aj.job_name,
-            aj.step_name
+            aj.step_name,
+            aj.client_app
         OPTION(RECOMPILE);
 
         RAISERROR('Finished at %s', 0, 1, @d) WITH NOWAIT;
@@ -3526,11 +3732,12 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
                 CONVERT
                 (
                     nvarchar(20),
-                    COUNT_BIG(DISTINCT drp.event_date)
+                    COUNT_BIG(DISTINCT dp.event_date)
                 ) +
                 N' parallel deadlocks.'
-        FROM #deadlock_resource_parallel AS drp
-        HAVING COUNT_BIG(DISTINCT drp.event_date) > 0
+        FROM #deadlock_process AS dp
+        WHERE dp.is_parallel = 1
+        HAVING COUNT_BIG(DISTINCT dp.event_date) > 0
         OPTION(RECOMPILE);
 
         RAISERROR('Finished at %s', 0, 1, @d) WITH NOWAIT;
@@ -3649,10 +3856,11 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
                             ds.id,
                             ds.event_date
                         ORDER BY
-                            ds.stmtstart
+                            ds.frame_number
                     )
             FROM #deadlock_stack AS ds
-            WHERE ds.sql_handle <> N'0x'
+            WHERE ds.frame_number = 1 /*if the innermost frame can't be identified, don't blame its caller*/
+            AND   ds.sql_handle <> N'0x'
             AND   ds.sql_handle <> N''
             AND   ds.sql_handle IS NOT NULL
         ),
@@ -3833,7 +4041,7 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
         (
             -1,
             N'sp_BlitzLock version ' + CONVERT(nvarchar(10), @Version),
-            N'Results for ' + CONVERT(nvarchar(10), @StartDate, 23) + N' through ' + CONVERT(nvarchar(10), @EndDate, 23),
+            N'Results for ' + CONVERT(nvarchar(10), ISNULL(@StartDate, DATEADD(DAY, -7, SYSDATETIME())), 23) + N' through ' + CONVERT(nvarchar(10), ISNULL(@EndDate, SYSDATETIME()), 23),
             N'http://FirstResponderKit.org/',
             N'To get help or add your own contributions to the SQL Server First Responder Kit, join us at http://FirstResponderKit.org.'
         );
@@ -3875,7 +4083,7 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
                                     ISNULL(c.object_name, N'') COLLATE DATABASE_DEFAULT
                             FROM #deadlock_owner_waiter AS c
                             WHERE (dp.id = c.owner_id
-                                   OR dp.victim_id = c.waiter_id)
+                                   OR dp.id = c.waiter_id)
                             AND dp.event_date = c.event_date
                             FOR XML
                                 PATH(N''),
@@ -3948,7 +4156,7 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
                                     ISNULL(c.object_name, N'') COLLATE DATABASE_DEFAULT
                             FROM #deadlock_owner_waiter AS c
                             WHERE (dp.id = c.owner_id
-                                   OR dp.victim_id = c.waiter_id)
+                                   OR dp.id = c.waiter_id)
                             AND dp.event_date = c.event_date
                             FOR XML
                                 PATH(N''),
@@ -4019,6 +4227,7 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
                         drp.*
                     FROM #deadlock_resource_parallel AS drp
                     WHERE drp.owner_id = dp.id
+                    AND drp.event_date = dp.event_date
                     AND drp.wait_type IN
                         (
                             N'e_waitPortOpen',
@@ -4032,6 +4241,7 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
                         drp.*
                     FROM #deadlock_resource_parallel AS drp
                     WHERE drp.owner_id = dp.id
+                    AND drp.event_date = dp.event_date
                     AND drp.wait_type IN
                         (
                             N'e_waitPortOpen',
@@ -4155,7 +4365,6 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
             AND (DB_NAME(d.database_id) = @DatabaseName OR @DatabaseName IS NULL)
             AND (d.event_date >= @StartDate OR @StartDate IS NULL)
             AND (d.event_date < @EndDate OR @EndDate IS NULL)
-            AND (CONVERT(nvarchar(MAX), d.object_names) COLLATE Latin1_General_BIN2 LIKE N'%' + @ObjectName + N'%' OR @ObjectName IS NULL)
             AND (d.client_app = @AppName OR @AppName IS NULL)
             AND (d.host_name = @HostName OR @HostName IS NULL)
             AND (d.login_name = @LoginName OR @LoginName IS NULL)
@@ -4284,17 +4493,26 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
                 ' + CASE @ExportToExcel
                          WHEN 1
                          THEN N'
-                query = dr.query_string,
+                query =
+                    REPLACE(REPLACE(
+                        dr.query_string,
+                    NCHAR(13), N'' ''), NCHAR(10), N'' ''),
                 object_names =
-                    REPLACE(
-                    REPLACE(
-                        CONVERT
+                    STUFF
+                    (
                         (
-                            nvarchar(MAX),
-                            dr.object_names
-                        ) COLLATE Latin1_General_BIN2,
-                    ''<object>'', ''''),
-                    ''</object>'', ''''),'
+                            SELECT
+                                N'', '' + o.c.value(''.'', ''nvarchar(1024)'')
+                            FROM dr.object_names.nodes(''/object'') AS o(c)
+                            WHERE o.c.value(''.'', ''nvarchar(1024)'') <> N''''
+                            FOR XML
+                                PATH(N''''),
+                                TYPE
+                        ).value(''.'', ''nvarchar(MAX)''),
+                        1,
+                        2,
+                        N''''
+                    ),'
                          ELSE N'query = dr.query_xml,
                 dr.object_names,'
                     END + N'
@@ -4341,15 +4559,14 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
                         WHEN 1
                         THEN N'
                 deadlock_graph =
-                    REPLACE(REPLACE(
-                    REPLACE(REPLACE(
+                    REPLACE(REPLACE(REPLACE(REPLACE(
                         CONVERT
                         (
                             nvarchar(MAX),
                             dr.deadlock_graph
                         ) COLLATE Latin1_General_BIN2,
-                    ''NCHAR(10)'', ''''), ''NCHAR(13)'', ''''),
-                    ''CHAR(10)'', ''''), ''CHAR(13)'', '''')'
+                    NCHAR(13), N'' ''), NCHAR(10), N'' ''),
+                    N''&#x0D;'', N'' ''), N''&#x0A;'', N'' '')'
                         ELSE N'
                 dr.deadlock_graph'
                    END + N'
@@ -4498,15 +4715,28 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
                         CONVERT(varbinary(64), ds.sql_handle, 1),
                     ds.stmtstart,
                     ds.stmtend,
-                    dow.database_name,
-                    dow.database_id,
+                    /*
+                    A named module's sql_handle is already specific to its database (which may not be
+                    the session's current database). Only adhoc and unknown frames need a database match.
+                    */
+                    m.is_module,
+                    database_name =
+                        CASE WHEN m.is_module = 0 THEN dp.database_name END,
+                    database_id =
+                        CASE WHEN m.is_module = 0 THEN dp.database_id END,
                     query_xml =
                         MAX(TRY_CAST(dr.query_xml AS nvarchar(MAX)))
                 INTO #available_plans
                 FROM #deadlock_stack AS ds
-                JOIN #deadlock_owner_waiter AS dow
-                  ON dow.owner_id = ds.id
-                  AND dow.event_date = ds.event_date
+                CROSS APPLY
+                (
+                    SELECT
+                        is_module =
+                            CASE WHEN ds.proc_name LIKE N'%.%.%' THEN 1 ELSE 0 END
+                ) AS m
+                JOIN #deadlock_process AS dp
+                  ON  dp.id = ds.id
+                  AND dp.event_date = ds.event_date
                 JOIN #deadlock_results AS dr
                   ON  dr.id = ds.id
                   AND dr.event_date = ds.event_date
@@ -4515,8 +4745,9 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
                     CONVERT(varbinary(64), ds.sql_handle, 1),
                     ds.stmtstart,
                     ds.stmtend,
-                    dow.database_name,
-                    dow.database_id
+                    m.is_module,
+                    CASE WHEN m.is_module = 0 THEN dp.database_name END,
+                    CASE WHEN m.is_module = 0 THEN dp.database_id END
                 OPTION(RECOMPILE);
 
                 SELECT
@@ -4538,7 +4769,7 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
                     executions_per_second =
                         ISNULL
                         (
-                            deqs.execution_count /
+                            deqs.execution_count * 1. /
                                 NULLIF
                                 (
                                     DATEDIFF
@@ -4595,7 +4826,12 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
               
                 SELECT
                     ap.available_plans,
-                    ap.database_name,
+                    database_name =
+                        CASE
+                            WHEN ap.is_module = 1
+                            THEN DB_NAME(ap.plan_database_id)
+                            ELSE ap.database_name
+                        END,
                     query_text =
                         TRY_CAST(ap.query_xml AS xml),
                     ap.query_plan,
@@ -4653,14 +4889,16 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
                         c.total_rows,
                         c.query_plan,
                         c.max_worker_time_ms,
-                        c.max_elapsed_time_ms
+                        c.max_elapsed_time_ms,
+                        c.plan_database_id
                     FROM #available_plans AS ap
                     OUTER APPLY
                     (
                         SELECT
                             deqs.*,
                             query_plan =
-                                TRY_CAST(deps.query_plan AS xml)
+                                TRY_CAST(deps.query_plan AS xml),
+                            plan_database_id = deps.dbid
                         FROM #dm_exec_query_stats deqs
                         OUTER APPLY sys.dm_exec_text_query_plan
                         (
@@ -4669,7 +4907,7 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
                             deqs.statement_end_offset
                         ) AS deps
                         WHERE deqs.sql_handle = ap.sql_handle
-                        AND   deps.dbid = ap.database_id
+                        AND   (ap.is_module = 1 OR deps.dbid = ap.database_id)
                         AND   (ap.stmtstart IS NULL OR deqs.statement_start_offset = ap.stmtstart)
                         AND   (ap.stmtend   IS NULL OR deqs.statement_end_offset = ap.stmtend)
                     ) AS c
