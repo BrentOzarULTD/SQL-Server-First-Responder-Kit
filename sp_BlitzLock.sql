@@ -248,8 +248,7 @@ BEGIN
     CREATE TABLE
         #x
     (
-        x xml NOT NULL
-            DEFAULT N'<x>x</x>'
+        x xml NULL /*NULL when an event can't be parsed as XML*/
     );
 
     CREATE TABLE
@@ -1195,6 +1194,17 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
 
         SET @d = CONVERT(varchar(40), GETDATE(), 109);
         RAISERROR('Finished at %s', 0, 1, @d) WITH NOWAIT;
+    END;
+
+    IF EXISTS
+    (
+        SELECT
+            1/0
+        FROM #x AS x
+        WHERE x.x IS NULL
+    )
+    BEGIN
+        RAISERROR('Some event data could not be parsed as XML and was skipped. This happens when an object name contains a character like &, < or ". With a ring_buffer target, one bad event makes the whole target unreadable: use an event_file target instead.', 0, 1) WITH NOWAIT;
     END;
 
     /*The XML is parsed differently if it comes from the event file or ring buffer*/
