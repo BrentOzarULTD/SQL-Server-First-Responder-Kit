@@ -4613,6 +4613,7 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
             BEGIN
             SET @StringToExecute = N'USE ' + @OutputDatabaseName + N'; IF NOT EXISTS (SELECT * FROM ' + @OutputDatabaseName + N'.sys.all_columns 
                 WHERE object_id = (OBJECT_ID(N''' + REPLACE(@ObjectFullName, N'''', N'''''') + N''')) AND name = ''JoinKey'')
+                OR CHARINDEX(N''/* FRK_Actuals_v2 */'', OBJECT_DEFINITION(OBJECT_ID(N''' + REPLACE(@ObjectFullName, N'''', N'''''') + N'''))) = 0
                 DROP VIEW ' + @OutputSchemaName + N'.' + @OutputTableNamePerfmonStatsActuals_View + N';';
 
             EXEC(@StringToExecute);
@@ -4625,7 +4626,7 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
                 + @OutputDatabaseName
                 + '; EXEC (N''CREATE VIEW '
                 + REPLACE(@OutputSchemaName, N'''', N'''''') + '.'
-                + REPLACE(@OutputTableNamePerfmonStatsActuals_View, N'''', N'''''') + ' AS ' + @LineFeed
+                + REPLACE(@OutputTableNamePerfmonStatsActuals_View, N'''', N'''''') + ' AS /* FRK_Actuals_v2 */ ' + @LineFeed
                 + 'WITH PERF_AVERAGE_BULK AS' + @LineFeed
                 + '(' + @LineFeed
                 + '    SELECT ServerName,' + @LineFeed
@@ -4657,7 +4658,7 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
                 + '           object_name,' + @LineFeed
                 + '           instance_name,' + @LineFeed
                 + '           counter_name,' + @LineFeed
-                + '           counter_name AS counter_join,' + @LineFeed
+                + '           REPLACE(counter_name, ''''From Cache Ratio'''', ''''From Cache'''') AS counter_join,' + @LineFeed
                 + '           CheckDate,' + @LineFeed
                 + '           cntr_delta' + @LineFeed
                 + '    FROM   ' + REPLACE(@OutputSchemaName, N'''', N'''''') + '.' + REPLACE(@OutputTableNamePerfmonStats_View, N'''', N'''''') + '' + @LineFeed
@@ -4671,7 +4672,7 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
                 + '           instance_name,' + @LineFeed
                 + '           counter_name,' + @LineFeed
                 + '           CheckDate,' + @LineFeed
-                + '           cntr_delta / ElapsedSeconds AS cntr_value' + @LineFeed
+                + '           CAST(1.0 * cntr_delta / ElapsedSeconds AS DECIMAL(38,3)) AS cntr_value' + @LineFeed
                 + '    FROM   ' + REPLACE(@OutputSchemaName, N'''', N'''''') + '.' + REPLACE(@OutputTableNamePerfmonStats_View, N'''', N'''''') + '' + @LineFeed
                 + '    WHERE  cntr_type IN(272696576, 272696320)' + @LineFeed
                 + '    AND cntr_delta <> 0' + @LineFeed
@@ -4693,7 +4694,7 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
                 + '       NUM.counter_name,' + @LineFeed
                 + '       NUM.instance_name,' + @LineFeed
                 + '       NUM.CheckDate,' + @LineFeed
-                + '       NUM.cntr_delta / DEN.cntr_delta AS cntr_value,' + @LineFeed
+                + '       CAST(1.0 * NUM.cntr_delta / DEN.cntr_delta AS DECIMAL(38,3)) AS cntr_value,' + @LineFeed
                 + '       NUM.ServerName + CAST(NUM.CheckDate AS NVARCHAR(50)) AS JoinKey' + @LineFeed
                 + '       ' + @LineFeed
                 + 'FROM   PERF_AVERAGE_BULK AS NUM' + @LineFeed
