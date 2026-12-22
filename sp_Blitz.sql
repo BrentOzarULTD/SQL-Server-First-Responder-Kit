@@ -2123,11 +2123,11 @@ BEGIN
 										''Jobs Owned By Users'' AS Finding ,
 										''https://www.brentozar.com/go/owners'' AS URL ,
 										( ''Job ['' + j.name + ''] is owned by [''
-										  + SUSER_SNAME(j.owner_sid)
+										  + COALESCE(SUSER_SNAME(j.owner_sid), N''unknown - could not resolve the owner login'')
 										  + ''] - meaning if their login is disabled or not available due to Active Directory problems, the job will stop working.'' ) AS Details
 								FROM    msdb.dbo.sysjobs j
 								WHERE   j.enabled = 1
-										AND SUSER_SNAME(j.owner_sid) <> @UsualOwnerOfJobs;',
+										AND (SUSER_SNAME(j.owner_sid) IS NULL OR SUSER_SNAME(j.owner_sid) <> @UsualOwnerOfJobs);',
 						    N'@UsualOwnerOfJobs SYSNAME',
 						    @UsualOwnerOfJobs = @UsualOwnerOfJobs;
 						END;
