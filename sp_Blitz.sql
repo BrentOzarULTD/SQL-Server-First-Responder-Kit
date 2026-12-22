@@ -7117,10 +7117,10 @@ IF NOT EXISTS ( SELECT  1
 						IF @Debug IN (1, 2) RAISERROR('Running CheckId [%d].', 0, 1, 271) WITH NOWAIT;
 						
 						SET @tsql = N'SELECT @ExecRet_Out = COUNT(1) FROM sys.resource_governor_workload_groups
-						WHERE group_max_tempdb_data_percent <> 0
+						WHERE group_max_tempdb_data_percent IS NOT NULL
 						  AND group_max_tempdb_data_mb IS NULL';
-						EXEC @ExecRet = sp_executesql @tsql, N'@ExecRet_Out INT OUTPUT', @ExecRet_Out = @ExecRet OUTPUT;
-						IF @ExecRet > 0
+						EXEC @ExecRet = sp_executesql @tsql, N'@ExecRet_Out INT OUTPUT', @ExecRet_Out = @TmpCnt OUTPUT;
+						IF @TmpCnt > 0
 							BEGIN
 							IF OBJECT_ID('tempdb..#BlitzTempDBfiles') IS NOT NULL DROP TABLE #BlitzTempDBfiles;
 							CREATE TABLE #BlitzTempDBfiles (config VARCHAR(50), data_files INT);
