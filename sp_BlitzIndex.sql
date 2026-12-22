@@ -197,11 +197,12 @@ IF (@ObjectName IS NULL)
    BEGIN
         /* With @SchemaName passed, a period may be part of the table's name (dbo + my.table).
            A table that matches @TableName exactly wins, even if the first half looks like the schema (dbo + dbo.Sales). */
-        DECLARE @TableNameHasSchema BIT = 1;
-        IF @SchemaName IS NOT NULL AND @TableName LIKE N'%.%'
-           AND OBJECT_ID(QUOTENAME(COALESCE(CASE WHEN @DatabaseName LIKE N'\[%\]' ESCAPE N'\' THEN PARSENAME(@DatabaseName, 1) ELSE @DatabaseName END, DB_NAME()))
+        DECLARE @TableNameHasSchema BIT = 1,
+                @ExactTableName NVARCHAR(776) = QUOTENAME(COALESCE(CASE WHEN @DatabaseName LIKE N'\[%\]' ESCAPE N'\' THEN PARSENAME(@DatabaseName, 1) ELSE @DatabaseName END, DB_NAME()))
                  + N'.' + QUOTENAME(CASE WHEN @SchemaName LIKE N'\[%\]' ESCAPE N'\' THEN PARSENAME(@SchemaName, 1) ELSE @SchemaName END)
-                 + N'.' + QUOTENAME(@TableName)) IS NOT NULL
+                 + N'.' + QUOTENAME(@TableName);
+        IF @SchemaName IS NOT NULL AND @TableName LIKE N'%.%'
+           AND (OBJECT_ID(@ExactTableName, N'U') IS NOT NULL OR OBJECT_ID(@ExactTableName, N'V') IS NOT NULL) /* Tables and views only */
             SET @TableNameHasSchema = 0;
 
         SELECT @DatabaseName = CASE WHEN @DatabaseName LIKE N'\[%\]' ESCAPE N'\' THEN PARSENAME(@DatabaseName,1) ELSE @DatabaseName 
