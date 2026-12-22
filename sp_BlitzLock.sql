@@ -2153,7 +2153,7 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
             dp.waiter_mode = dow.waiter_mode
         FROM #deadlock_process AS dp
         JOIN #deadlock_owner_waiter AS dow
-          ON  dp.victim_id = dow.waiter_id
+          ON  dp.id = dow.waiter_id
           AND dp.event_date = dow.event_date
         WHERE dp.is_victim = 1
         OPTION(RECOMPILE);
@@ -4024,7 +4024,7 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
                                     ISNULL(c.object_name, N'') COLLATE DATABASE_DEFAULT
                             FROM #deadlock_owner_waiter AS c
                             WHERE (dp.id = c.owner_id
-                                   OR dp.victim_id = c.waiter_id)
+                                   OR dp.id = c.waiter_id)
                             AND dp.event_date = c.event_date
                             FOR XML
                                 PATH(N''),
@@ -4097,7 +4097,7 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
                                     ISNULL(c.object_name, N'') COLLATE DATABASE_DEFAULT
                             FROM #deadlock_owner_waiter AS c
                             WHERE (dp.id = c.owner_id
-                                   OR dp.victim_id = c.waiter_id)
+                                   OR dp.id = c.waiter_id)
                             AND dp.event_date = c.event_date
                             FOR XML
                                 PATH(N''),
