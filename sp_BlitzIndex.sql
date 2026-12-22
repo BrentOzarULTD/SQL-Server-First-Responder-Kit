@@ -5809,7 +5809,7 @@ BEGIN
                             SELECT [object_id],
 								   [database_id],
 								   [schema_name],
-                                SUM(CASE WHEN system_type_name IN ('varchar','nvarchar','char') OR max_length=-1 THEN 1 ELSE 0 END) AS string_or_LOB_columns,
+                                SUM(CASE WHEN system_type_name IN ('varchar','nvarchar','char','nchar') OR max_length=-1 THEN 1 ELSE 0 END) AS string_or_LOB_columns,
                                 COUNT(*) AS total_columns
                             FROM #IndexColumns ic
                             WHERE index_id IN (1,0) /*Heap or clustered only*/
