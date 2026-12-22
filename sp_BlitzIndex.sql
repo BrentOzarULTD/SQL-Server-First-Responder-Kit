@@ -4060,15 +4060,17 @@ BEGIN
 
     SELECT
         column_name AS [Column Name],
-        (SELECT COUNT(*)  
+        CASE WHEN c.index_id = 1 AND c.key_ordinal > 0 THEN
+            /* Clustered key: in the clustered index, plus every nonclustered index */
+            1 + (SELECT COUNT(DISTINCT index_id)
+            FROM #IndexColumns c3
+            WHERE c3.index_id NOT IN (0,1))
+        ELSE
+            (SELECT COUNT(*)  
             FROM #IndexColumns c2 
             WHERE c2.column_name=c.column_name
             AND c2.key_ordinal IS NOT NULL)
-        + CASE WHEN c.index_id = 1 AND c.key_ordinal IS NOT NULL THEN
-            -1+ (SELECT COUNT(DISTINCT index_id)
-            FROM #IndexColumns c3
-            WHERE c3.index_id NOT IN (0,1))
-            ELSE 0 END
+        END
                 AS [Found In],
         system_type_name + 
             CASE max_length WHEN -1 THEN N' (max)' ELSE
