@@ -574,6 +574,8 @@ BEGIN
 			       ('CMEMTHREAD','Memory',0),
 			       ('CXPACKET','Parallelism',0),
 			       ('CXCONSUMER','Parallelism',0),
+			       ('CXSYNC_CONSUMER','Parallelism',0),
+			       ('CXSYNC_PORT','Parallelism',0),
 			       ('DBMIRROR_DBM_EVENT','Mirroring',1),
 			       ('DBMIRROR_DBM_MUTEX','Mirroring',1),
 			       ('DBMIRROR_EVENTS_QUEUE','Mirroring',1),
