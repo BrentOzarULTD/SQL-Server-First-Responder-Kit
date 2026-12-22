@@ -138,12 +138,7 @@ DECLARE  @ProductVersion NVARCHAR(128) = CAST(SERVERPROPERTY('ProductVersion') A
 												 FOR
 												 XML PATH('''') ) AS session_wait_info
 										FROM sys.dm_exec_session_wait_stats AS wait ) AS wt2
-						ON   s.session_id = wt2.session_id
-						LEFT JOIN sys.dm_exec_query_stats AS session_stats
-						ON   r.sql_handle = session_stats.sql_handle
-								AND r.plan_handle = session_stats.plan_handle
-						  AND r.statement_start_offset = session_stats.statement_start_offset
-						  AND r.statement_end_offset = session_stats.statement_end_offset' 
+						ON   s.session_id = wt2.session_id' 
 		,@ObjectFullName NVARCHAR(2000)
 		,@OutputTableNameQueryStats_View NVARCHAR(256)
 		,@LineFeed NVARCHAR(MAX) /* Had to set as MAX up from 10 as it was truncating the view creation*/;
@@ -867,12 +862,13 @@ SELECT @StringToExecute = N' CASE WHEN YEAR(s.last_request_start_time) = 1900 TH
 						    XML PATH('''') ) AS wait_info
 					    FROM sys.dm_os_waiting_tasks AS wait ) AS wt
 					    ON   s.session_id = wt.session_id
+' + CASE WHEN @ExpertMode = 1 THEN N'
 	    LEFT JOIN sys.dm_exec_query_stats AS query_stats
 	    ON   r.sql_handle = query_stats.sql_handle
 			    AND r.plan_handle = query_stats.plan_handle
 		    AND r.statement_start_offset = query_stats.statement_start_offset
 		    AND r.statement_end_offset = query_stats.statement_end_offset
-	    '
+' ELSE N'' END
 	    +
 	    @SessionWaitsSQL
 	    +
