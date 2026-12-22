@@ -3366,7 +3366,35 @@ BEGIN
 		  ( ''SQL Server has detected at least one corrupt page in the last 30 days. For more information, query the system table msdb.dbo.suspect_pages.'' ) AS Details
 		  FROM    msdb.dbo.suspect_pages sp
 		  INNER JOIN master.sys.databases db ON sp.database_id = db.database_id
-		  WHERE   sp.last_update_date >= DATEADD(dd, -30, (CASE WHEN SERVERPROPERTY(''EngineEdition'') = 5 THEN GETUTCDATE() ELSE GETDATE() END))  OPTION (RECOMPILE);';
+		  WHERE   sp.event_type IN (1, 2, 3) /* 4, 5 and 7 mean restored, repaired or deallocated */
+		  AND   sp.last_update_date >= DATEADD(dd, -30, (CASE WHEN SERVERPROPERTY(''EngineEdition'') = 5 THEN GETUTCDATE() ELSE GETDATE() END))  OPTION (RECOMPILE);
+
+		/* Fixed pages are still worth knowing about, unless the same database has an active error. */
+		INSERT INTO #BlitzResults
+				(CheckID,
+				DatabaseName,
+				Priority,
+				FindingsGroup,
+				Finding,
+				URL,
+				Details)
+		  SELECT DISTINCT
+		  90 AS CheckID ,
+		  db.name ,
+		  200 AS Priority ,
+		  ''Corruption'' AS FindingsGroup ,
+		  ''Database Corruption Repaired Recently'' AS Finding ,
+		  ''https://www.brentozar.com/go/repair'' AS URL ,
+		  ( ''In the last 30 days, pages in this database were restored, repaired, or deallocated after corruption. Deallocated pages can mean lost data. For more information, query the system table msdb.dbo.suspect_pages.'' ) AS Details
+		  FROM    msdb.dbo.suspect_pages sp
+		  INNER JOIN master.sys.databases db ON sp.database_id = db.database_id
+		  WHERE   sp.event_type IN (4, 5, 7)
+		  AND   sp.last_update_date >= DATEADD(dd, -30, (CASE WHEN SERVERPROPERTY(''EngineEdition'') = 5 THEN GETUTCDATE() ELSE GETDATE() END))
+		  AND   NOT EXISTS ( SELECT 1
+					     FROM msdb.dbo.suspect_pages active
+					     WHERE active.database_id = sp.database_id
+					       AND active.event_type IN (1, 2, 3)
+					       AND active.last_update_date >= DATEADD(dd, -30, (CASE WHEN SERVERPROPERTY(''EngineEdition'') = 5 THEN GETUTCDATE() ELSE GETDATE() END)) )  OPTION (RECOMPILE);';
 
 								IF @Debug = 2 AND @StringToExecute IS NOT NULL PRINT @StringToExecute;
 								IF @Debug = 2 AND @StringToExecute IS NULL PRINT '@StringToExecute has gone NULL, for some reason.';
