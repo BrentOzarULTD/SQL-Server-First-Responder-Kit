@@ -1529,10 +1529,11 @@ BEGIN
 	CREATE TABLE #TempdbOperationalStats (object_id BIGINT PRIMARY KEY CLUSTERED,
 		forwarded_fetch_count BIGINT);
 	INSERT INTO #TempdbOperationalStats (object_id, forwarded_fetch_count)
-		SELECT object_id, forwarded_fetch_count
+		SELECT object_id, SUM(forwarded_fetch_count)
 		FROM tempdb.sys.dm_db_index_operational_stats(DB_ID('tempdb'), NULL, NULL, NULL) os
 	WHERE os.database_id = DB_ID('tempdb')
-		AND os.forwarded_fetch_count > 100;
+	GROUP BY object_id
+	HAVING SUM(forwarded_fetch_count) > 100;
 
 
 	/* If they want to run sp_BlitzWho and export to table, go for it. */
@@ -3516,12 +3517,14 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
 				ELSE ''a temp table '' + OBJECT_NAME(os.object_id)
 				END AS Details,
 			''Look through your source code to find the object creating these objects, and tune the creation and population to reduce fetches. See the URL for details.'' AS HowToStopIt
-		FROM tempdb.sys.dm_db_index_operational_stats(DB_ID(''tempdb''), NULL, NULL, NULL) os
+		FROM (SELECT database_id, object_id, SUM(forwarded_fetch_count) AS forwarded_fetch_count
+				FROM tempdb.sys.dm_db_index_operational_stats(DB_ID(''tempdb''), NULL, NULL, NULL)
+				GROUP BY database_id, object_id) os
 			LEFT OUTER JOIN #TempdbOperationalStats os_prior ON os.object_id = os_prior.object_id
 				AND os.forwarded_fetch_count > os_prior.forwarded_fetch_count
 		WHERE os.database_id = DB_ID(''tempdb'')
 			AND os.forwarded_fetch_count - COALESCE(os_prior.forwarded_fetch_count,0) > 100
-		ORDER BY os.forwarded_fetch_count DESC;'
+		ORDER BY os.forwarded_fetch_count - COALESCE(os_prior.forwarded_fetch_count,0) DESC;'
 
 		EXECUTE sp_executesql @StringToExecute;
 		END
