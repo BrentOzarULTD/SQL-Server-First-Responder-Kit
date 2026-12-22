@@ -405,7 +405,7 @@ BEGIN
                 (79, N'[msdb].[dbo].[sysjobschedules]', N'job_id, schedule_id'),
                 (79, N'[msdb].[dbo].[sysschedules]', N'schedule_id, enabled, name'),
                 (79, N'[msdb].[dbo].[sysjobhistory]', N'job_id, step_id, run_date, run_time'),
-                (94, N'[msdb].[dbo].[sysjobs]', N'job_id, name, enabled, notify_email_operator_id, notify_netsend_operator_id, notify_page_operator_id, category_id'),
+                (94, N'[msdb].[dbo].[sysjobs]', N'job_id, name, enabled, notify_email_operator_id, notify_netsend_operator_id, notify_page_operator_id, notify_level_email, notify_level_netsend, notify_level_page, category_id'),
                 (94, N'[msdb].[dbo].[sysjobhistory]', N'instance_id, job_id, run_status, step_id, run_date, run_time'),
                 (123, N'[msdb].[dbo].[sysjobactivity]', N'start_execution_date'),
                 (180, N'[msdb].[dbo].[sysssispackages]', N'name, id, packagedata, packagetype'),
@@ -4050,9 +4050,10 @@ EXEC sys.sp_executesql N'WITH las_job_run AS (
 										LEFT JOIN msdb.[dbo].[sysjobhistory] jh
 											ON ljr.job_id = jh.job_id AND ljr.instance_id = jh.instance_id
 								WHERE   j.enabled = 1
-										AND j.notify_email_operator_id = 0
-										AND j.notify_netsend_operator_id = 0
-										AND j.notify_page_operator_id = 0
+										/* Levels 2 (on failure) and 3 (on completion) are the only ones that report failures. */
+										AND NOT (j.notify_email_operator_id <> 0 AND j.notify_level_email IN (2, 3))
+										AND NOT (j.notify_netsend_operator_id <> 0 AND j.notify_level_netsend IN (2, 3))
+										AND NOT (j.notify_page_operator_id <> 0 AND j.notify_level_page IN (2, 3))
 										AND j.category_id <> 100;';
 END; /* Exclude SSRS category */
 					END;
