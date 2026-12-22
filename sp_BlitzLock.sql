@@ -1201,6 +1201,12 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
         FROM sys.fn_xe_file_target_read_file(@FileName, NULL, NULL, NULL) AS f
         LEFT JOIN #t AS t
           ON 1 = 1
+        WHERE f.object_name IN
+              (
+                  N'xml_deadlock_report',
+                  N'database_xml_deadlock_report',
+                  N'xml_deadlock_report_filtered'
+              )
         OPTION(RECOMPILE);
 
         SET @d = CONVERT(varchar(40), GETDATE(), 109);
