@@ -4637,24 +4637,17 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
 
         SET @ObjectFullName = @OutputDatabaseName + N'.' + @OutputSchemaName + N'.' +  @OutputTableNamePerfmonStatsActuals_View;
 
-        /* If the view exists without the most recently added columns, drop it. See Github #2162. */
-        IF OBJECT_ID(@ObjectFullName) IS NOT NULL
-            BEGIN
-            SET @StringToExecute = N'USE ' + @OutputDatabaseName + N'; IF NOT EXISTS (SELECT * FROM ' + @OutputDatabaseName + N'.sys.all_columns 
-                WHERE object_id = (OBJECT_ID(N''' + REPLACE(@ObjectFullName, N'''', N'''''') + N''')) AND name = ''JoinKey'')
-                DROP VIEW ' + @OutputSchemaName + N'.' + @OutputTableNamePerfmonStatsActuals_View + N';';
-
-            EXEC(@StringToExecute);
-            END
-
         /* Create the second view */
-        IF OBJECT_ID(@ObjectFullName) IS NULL
-            BEGIN
-            SET @StringToExecute = 'USE '
+        /* Upgrade existing views in place to preserve permissions. */
+        BEGIN
+            SET @StringToExecute = CONVERT(nvarchar(max), N'USE ')
                 + @OutputDatabaseName
-                + '; EXEC (N''CREATE VIEW '
+                + '; IF NOT EXISTS (SELECT 1 FROM sys.sql_modules'
+                + ' WHERE object_id = OBJECT_ID(@ViewName)'
+                + ' AND CHARINDEX(''/* FRK_Actuals_v2 */'', definition) > 0)'
+                + ' EXEC (N''CREATE OR ALTER VIEW '
                 + REPLACE(@OutputSchemaName, N'''', N'''''') + '.'
-                + REPLACE(@OutputTableNamePerfmonStatsActuals_View, N'''', N'''''') + ' AS ' + @LineFeed
+                + REPLACE(@OutputTableNamePerfmonStatsActuals_View, N'''', N'''''') + ' AS /* FRK_Actuals_v2 */ ' + @LineFeed
                 + 'WITH PERF_AVERAGE_BULK AS' + @LineFeed
                 + '(' + @LineFeed
                 + '    SELECT ServerName,' + @LineFeed
@@ -4686,7 +4679,7 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
                 + '           object_name,' + @LineFeed
                 + '           instance_name,' + @LineFeed
                 + '           counter_name,' + @LineFeed
-                + '           counter_name AS counter_join,' + @LineFeed
+                + '           REPLACE(counter_name, ''''From Cache Ratio'''', ''''From Cache'''') AS counter_join,' + @LineFeed
                 + '           CheckDate,' + @LineFeed
                 + '           cntr_delta' + @LineFeed
                 + '    FROM   ' + REPLACE(@OutputSchemaName, N'''', N'''''') + '.' + REPLACE(@OutputTableNamePerfmonStats_View, N'''', N'''''') + '' + @LineFeed
@@ -4700,7 +4693,7 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
                 + '           instance_name,' + @LineFeed
                 + '           counter_name,' + @LineFeed
                 + '           CheckDate,' + @LineFeed
-                + '           cntr_delta / ElapsedSeconds AS cntr_value' + @LineFeed
+                + '           CAST(1.0 * cntr_delta / ElapsedSeconds AS DECIMAL(38,3)) AS cntr_value' + @LineFeed
                 + '    FROM   ' + REPLACE(@OutputSchemaName, N'''', N'''''') + '.' + REPLACE(@OutputTableNamePerfmonStats_View, N'''', N'''''') + '' + @LineFeed
                 + '    WHERE  cntr_type IN(272696576, 272696320)' + @LineFeed
                 + '    AND cntr_delta <> 0' + @LineFeed
@@ -4722,7 +4715,7 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
                 + '       NUM.counter_name,' + @LineFeed
                 + '       NUM.instance_name,' + @LineFeed
                 + '       NUM.CheckDate,' + @LineFeed
-                + '       NUM.cntr_delta / DEN.cntr_delta AS cntr_value,' + @LineFeed
+                + '       CAST(1.0 * NUM.cntr_delta / DEN.cntr_delta AS DECIMAL(38,3)) AS cntr_value,' + @LineFeed
                 + '       NUM.ServerName + CAST(NUM.CheckDate AS NVARCHAR(50)) AS JoinKey' + @LineFeed
                 + '       ' + @LineFeed
                 + 'FROM   PERF_AVERAGE_BULK AS NUM' + @LineFeed
@@ -4771,7 +4764,7 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
                 + '       ServerName + CAST(CheckDate AS NVARCHAR(50)) AS JoinKey' + @LineFeed
                 + 'FROM   PERF_COUNTER_RAWCOUNT;'')';
 
-			EXEC(@StringToExecute);
+			EXEC sys.sp_executesql @StringToExecute, N'@ViewName nvarchar(776)', @ViewName = @ObjectFullName;
             END;
 
 
