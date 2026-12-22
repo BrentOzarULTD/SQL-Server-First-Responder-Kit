@@ -1314,8 +1314,9 @@ IF @GetAllDatabases = 1
 				          0, 
 		                  N'Skipped non-readable AG secondary databases.',
                           N'You are running this on an AG secondary, and some of your databases are configured as non-readable when this is a secondary node.',
-				          N'To analyze those databases, run sp_BlitzIndex on the primary, or on a readable secondary.',
-                          'http://FirstResponderKit.org', '', '', '', ''
+				          N'',
+                          'http://FirstResponderKit.org',
+				          N'To analyze those databases, run sp_BlitzIndex on the primary, or on a readable secondary.', '', '', ''
                         );        
                 END;
             END;
@@ -5842,7 +5843,7 @@ BEGIN
                                     + N' has ' + CAST((total_columns) AS NVARCHAR(10))
                                     + N' total columns with a max possible width of ' + CAST(sum_max_length AS NVARCHAR(10))
                                     + N' bytes.' +
-                                    CASE WHEN count_lob_columns > 0 THEN CAST((count_lob_columns) AS NVARCHAR(10))
+                                    CASE WHEN count_lob_columns > 0 THEN N' ' + CAST((count_lob_columns) AS NVARCHAR(10))
                                         + ' columns are LOB types.' ELSE ''
                                     END
                                         AS details,
@@ -6675,9 +6676,9 @@ BEGIN
 				'Repeated Calculations' AS findings_group,
 				'Computed Columns Not Persisted' AS finding,
 				cc.database_name,
-				'' AS URL,
-				'The computed column ' + QUOTENAME(cc.column_name) + ' on ' + QUOTENAME(cc.schema_name) + '.' + QUOTENAME(cc.table_name) + ' is not persisted, which means it will be calculated when a query runs.' + 
-				'You can change this with the following command, if the definition is deterministic: ALTER TABLE ' + QUOTENAME(cc.schema_name) + '.' + QUOTENAME(cc.table_name) + ' ALTER COLUMN ' + cc.column_name +
+				'https://www.brentozar.com/go/serialudf' AS URL,
+				'The computed column ' + QUOTENAME(cc.column_name) + ' on ' + QUOTENAME(cc.schema_name) + '.' + QUOTENAME(cc.table_name) + ' is not persisted, which means it will be calculated when a query runs. ' + 
+				'You can change this with the following command, if the definition is deterministic: ALTER TABLE ' + QUOTENAME(cc.schema_name) + '.' + QUOTENAME(cc.table_name) + ' ALTER COLUMN ' + QUOTENAME(cc.column_name) +
 				' ADD PERSISTED'  AS details,
 				cc.column_definition,
 				'N/A' AS secret_columns,
@@ -6696,7 +6697,7 @@ BEGIN
 				'Abnormal Design Pattern' AS findings_group,
 				'Temporal Tables',
 				t.database_name,
-				'' AS URL,
+				'https://www.brentozar.com/go/AbnormalPsychology' AS URL,
 				'The table ' + QUOTENAME(t.schema_name) + '.' + QUOTENAME(t.table_name) + ' is a temporal table, with rows versioned in ' 
 					+ QUOTENAME(t.history_schema_name) + '.' + QUOTENAME(t.history_table_name) + ' on History columns ' + QUOTENAME(t.start_column_name) + ' and ' + QUOTENAME(t.end_column_name) + '.'
 				 AS details,
@@ -7267,7 +7268,7 @@ BEGIN
 				ON i.index_sanity_id=sz.index_sanity_id
 			GROUP BY DB_NAME(i.database_id)	 
 			UNION ALL
-			SELECT  CASE WHEN @GetAllDatabases = 1 THEN N'All Databases' ELSE N'Database ' + N' as of ' + CONVERT(NVARCHAR(16),GETDATE(),121) END,        
+			SELECT  CASE WHEN @GetAllDatabases = 1 THEN N'All Databases' ELSE N'Database ' + QUOTENAME(@DatabaseName) + N' as of ' + CONVERT(NVARCHAR(16),GETDATE(),121) END,        
 					@ScriptVersionName,   
 					N'From Your Community Volunteers' ,   
 					N'http://FirstResponderKit.org' ,
