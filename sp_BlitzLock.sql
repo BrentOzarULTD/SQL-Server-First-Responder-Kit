@@ -2967,12 +2967,12 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
                 CONVERT
                 (
                     nvarchar(10),
-                    COUNT_BIG(DISTINCT ds.event_date)
+                    COUNT_BIG(DISTINCT ds.id)
                 ) +
                 N' deadlocks.',
             sort_order = 
                 ROW_NUMBER()
-                OVER (ORDER BY COUNT_BIG(DISTINCT ds.event_date) DESC)
+                OVER (ORDER BY COUNT_BIG(DISTINCT ds.id) DESC)
         FROM #deadlock_stack AS ds
         JOIN #deadlock_process AS dp
           ON dp.id = ds.id
@@ -3606,48 +3606,6 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
             AND (dp.client_app = @AppName OR @AppName IS NULL)
             AND (dp.host_name = @HostName OR @HostName IS NULL)
             AND (dp.login_name = @LoginName OR @LoginName IS NULL)
-        ),
-            query_events AS
-        (
-            /*One row per query per deadlock, however many of its processes ran the query*/
-            SELECT
-                database_name,
-                sql_handle,
-                stmtstart,
-                stmtend,
-                proc_name,
-                event_date,
-                is_victim = MAX(CONVERT(int, is_victim)),
-                inputbuf = MAX(inputbuf)
-            FROM deadlock_queries
-            GROUP BY
-                database_name,
-                sql_handle,
-                stmtstart,
-                stmtend,
-                proc_name,
-                event_date
-        ),
-            query_events AS
-        (
-            /*One row per query per deadlock, however many of its processes ran the query*/
-            SELECT
-                database_name,
-                sql_handle,
-                stmtstart,
-                stmtend,
-                proc_name,
-                event_date,
-                is_victim = MAX(CONVERT(int, is_victim)),
-                inputbuf = MAX(inputbuf)
-            FROM deadlock_queries
-            GROUP BY
-                database_name,
-                sql_handle,
-                stmtstart,
-                stmtend,
-                proc_name,
-                event_date
         )
         INSERT
             #deadlock_findings WITH(TABLOCKX)
@@ -3727,11 +3685,10 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
                             COUNT_BIG(DISTINCT dq.event_date) /
                             NULLIF
                             (
+                                SUM
                                 (
-                                    SELECT
-                                        COUNT_BIG(DISTINCT dq3.event_date)
-                                    FROM deadlock_queries AS dq3
-                                ),
+                                    COUNT_BIG(DISTINCT dq.event_date)
+                                ) OVER (),
                                 0
                             )
                         )
@@ -3745,7 +3702,7 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
                     ORDER BY
                         COUNT_BIG(DISTINCT dq.event_date) DESC
                 )
-        FROM query_events AS dq
+        FROM deadlock_queries AS dq
         GROUP BY
             dq.database_name,
             dq.sql_handle,
