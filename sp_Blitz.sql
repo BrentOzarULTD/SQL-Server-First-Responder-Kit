@@ -8351,24 +8351,24 @@ EXEC dbo.sp_ineachdb @suppress_quotename = 1, @command = 'USE [?]; SET TRANSACTI
 									OPTION (RECOMPILE);';
 			END;
 
-			/* CheckID 275 - Non-Default Database Config - Automatic Tuning */
+			/* CheckID 279 - Non-Default Database Config - Automatic Tuning */
 			IF NOT EXISTS (
 					SELECT 1
 					FROM #SkipChecks
 					WHERE DatabaseName IS NULL
-						AND CheckID = 275
+						AND CheckID = 279
 					)
                 AND EXISTS (SELECT * FROM sys.all_objects WHERE name = 'database_automatic_tuning_options')
 			BEGIN
 				IF @Debug IN (1,2)
 				BEGIN
-					RAISERROR ('Running CheckId [%d].',0,1,275) WITH NOWAIT;
+					RAISERROR ('Running CheckId [%d].',0,1,279) WITH NOWAIT;
 				END
 
 				EXECUTE dbo.sp_ineachdb @suppress_quotename = 1, @command = 'USE [?];
 					SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
                     INSERT INTO #BlitzResults (CheckID, DatabaseName, Priority, FindingsGroup, Finding, URL, Details)
-					SELECT 275 AS CheckID
+					SELECT 279 AS CheckID
 						,''?'' AS DatabaseName
 						,210 AS Priority
 						,''Non-Default Database Config'' AS FindingsGroup
@@ -8384,7 +8384,7 @@ EXEC dbo.sp_ineachdb @suppress_quotename = 1, @command = 'USE [?]; SET TRANSACTI
 					WHERE dato.desired_state IS NOT NULL AND dato.desired_state <> 2
 					AND ''?'' NOT IN (''gcloud_cloudsqladmin'', ''rdsadmin'')
 					;';
-			END; --of Check 275.
+			END; --of Check 279.
 
 			/* Check 218 - Show me the dodgy SET Options */
 			IF NOT EXISTS (
