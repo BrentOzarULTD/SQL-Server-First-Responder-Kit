@@ -1559,43 +1559,26 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
             client_option_1 =
                 SUBSTRING
                 (
-                    CASE WHEN q.clientoption1 & 1 = 1 THEN ', DISABLE_DEF_CNST_CHECK' ELSE '' END +
-                    CASE WHEN q.clientoption1 & 2 = 2 THEN ', IMPLICIT_TRANSACTIONS' ELSE '' END +
-                    CASE WHEN q.clientoption1 & 4 = 4 THEN ', CURSOR_CLOSE_ON_COMMIT' ELSE '' END +
-                    CASE WHEN q.clientoption1 & 8 = 8 THEN ', ANSI_WARNINGS' ELSE '' END +
-                    CASE WHEN q.clientoption1 & 16 = 16 THEN ', ANSI_PADDING' ELSE '' END +
-                    CASE WHEN q.clientoption1 & 32 = 32 THEN ', ANSI_NULLS' ELSE '' END +
+                    CASE WHEN q.clientoption1 & 16 = 16 THEN ', ARITHIGNORE' ELSE '' END +
                     CASE WHEN q.clientoption1 & 64 = 64 THEN ', ARITHABORT' ELSE '' END +
-                    CASE WHEN q.clientoption1 & 128 = 128 THEN ', ARITHIGNORE' ELSE '' END +
-                    CASE WHEN q.clientoption1 & 256 = 256 THEN ', QUOTED_IDENTIFIER' ELSE '' END +
-                    CASE WHEN q.clientoption1 & 512 = 512 THEN ', NOCOUNT' ELSE '' END +
-                    CASE WHEN q.clientoption1 & 1024 = 1024 THEN ', ANSI_NULL_DFLT_ON' ELSE '' END +
-                    CASE WHEN q.clientoption1 & 2048 = 2048 THEN ', ANSI_NULL_DFLT_OFF' ELSE '' END +
-                    CASE WHEN q.clientoption1 & 4096 = 4096 THEN ', CONCAT_NULL_YIELDS_NULL' ELSE '' END +
-                    CASE WHEN q.clientoption1 & 8192 = 8192 THEN ', NUMERIC_ROUNDABORT' ELSE '' END +
-                    CASE WHEN q.clientoption1 & 16384 = 16384 THEN ', XACT_ABORT' ELSE '' END,
+                    CASE WHEN q.clientoption1 & 32768 = 32768 THEN ', NUMERIC_ROUNDABORT' ELSE '' END +
+                    CASE WHEN q.clientoption1 & 131072 = 131072 THEN ', XACT_ABORT' ELSE '' END +
+                    CASE WHEN q.clientoption1 & 2097152 = 2097152 THEN ', NOCOUNT' ELSE '' END +
+                    CASE WHEN q.clientoption1 & 134217728 = 134217728 THEN ', QUOTED_IDENTIFIER' ELSE '' END +
+                    CASE WHEN q.clientoption1 & 536870912 = 536870912 THEN ', ANSI_NULL_DFLT_ON' ELSE '' END +
+                    CASE WHEN q.clientoption1 & 1073741824 = 1073741824 THEN ', ANSI_NULL_DFLT_OFF' ELSE '' END,
                     3,
                     500
                 ),
             client_option_2 =
                 SUBSTRING
                 (
-                    CASE WHEN q.clientoption2 & 1024 = 1024 THEN ', DB CHAINING' ELSE '' END +
-                    CASE WHEN q.clientoption2 & 2048 = 2048 THEN ', NUMERIC ROUNDABORT' ELSE '' END +
-                    CASE WHEN q.clientoption2 & 4096 = 4096 THEN ', ARITHABORT' ELSE '' END +
-                    CASE WHEN q.clientoption2 & 8192 = 8192 THEN ', ANSI PADDING' ELSE '' END +
-                    CASE WHEN q.clientoption2 & 16384 = 16384 THEN ', ANSI NULL DEFAULT' ELSE '' END +
-                    CASE WHEN q.clientoption2 & 65536 = 65536 THEN ', CONCAT NULL YIELDS NULL' ELSE '' END +
-                    CASE WHEN q.clientoption2 & 131072 = 131072 THEN ', RECURSIVE TRIGGERS' ELSE '' END +
-                    CASE WHEN q.clientoption2 & 1048576 = 1048576 THEN ', DEFAULT TO LOCAL CURSOR' ELSE '' END +
-                    CASE WHEN q.clientoption2 & 8388608 = 8388608 THEN ', QUOTED IDENTIFIER' ELSE '' END +
-                    CASE WHEN q.clientoption2 & 16777216 = 16777216 THEN ', AUTO CREATE STATISTICS' ELSE '' END +
-                    CASE WHEN q.clientoption2 & 33554432 = 33554432 THEN ', CURSOR CLOSE ON COMMIT' ELSE '' END +
-                    CASE WHEN q.clientoption2 & 67108864 = 67108864 THEN ', ANSI NULLS' ELSE '' END +
-                    CASE WHEN q.clientoption2 & 268435456 = 268435456 THEN ', ANSI WARNINGS' ELSE '' END +
-                    CASE WHEN q.clientoption2 & 536870912 = 536870912 THEN ', FULL TEXT ENABLED' ELSE '' END +
-                    CASE WHEN q.clientoption2 & 1073741824 = 1073741824 THEN ', AUTO UPDATE STATISTICS' ELSE '' END +
-                    CASE WHEN q.clientoption2 & 1469283328 = 1469283328 THEN ', ALL SETTABLE OPTIONS' ELSE '' END,
+                    CASE WHEN q.clientoption2 & 2 = 2 THEN ', IMPLICIT_TRANSACTIONS' ELSE '' END +
+                    CASE WHEN q.clientoption2 & 4 = 4 THEN ', CURSOR_CLOSE_ON_COMMIT' ELSE '' END +
+                    CASE WHEN q.clientoption2 & 8 = 8 THEN ', ANSI_WARNINGS' ELSE '' END +
+                    CASE WHEN q.clientoption2 & 16 = 16 THEN ', ANSI_PADDING' ELSE '' END +
+                    CASE WHEN q.clientoption2 & 32 = 32 THEN ', ANSI_NULLS' ELSE '' END +
+                    CASE WHEN q.clientoption2 & 8192 = 8192 THEN ', CONCAT_NULL_YIELDS_NULL' ELSE '' END,
                     3,
                     500
                 ),
@@ -2984,12 +2967,12 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
                 CONVERT
                 (
                     nvarchar(10),
-                    COUNT_BIG(DISTINCT ds.id)
+                    COUNT_BIG(DISTINCT ds.event_date)
                 ) +
                 N' deadlocks.',
             sort_order = 
                 ROW_NUMBER()
-                OVER (ORDER BY COUNT_BIG(DISTINCT ds.id) DESC)
+                OVER (ORDER BY COUNT_BIG(DISTINCT ds.event_date) DESC)
         FROM #deadlock_stack AS ds
         JOIN #deadlock_process AS dp
           ON dp.id = ds.id
@@ -3623,6 +3606,48 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
             AND (dp.client_app = @AppName OR @AppName IS NULL)
             AND (dp.host_name = @HostName OR @HostName IS NULL)
             AND (dp.login_name = @LoginName OR @LoginName IS NULL)
+        ),
+            query_events AS
+        (
+            /*One row per query per deadlock, however many of its processes ran the query*/
+            SELECT
+                database_name,
+                sql_handle,
+                stmtstart,
+                stmtend,
+                proc_name,
+                event_date,
+                is_victim = MAX(CONVERT(int, is_victim)),
+                inputbuf = MAX(inputbuf)
+            FROM deadlock_queries
+            GROUP BY
+                database_name,
+                sql_handle,
+                stmtstart,
+                stmtend,
+                proc_name,
+                event_date
+        ),
+            query_events AS
+        (
+            /*One row per query per deadlock, however many of its processes ran the query*/
+            SELECT
+                database_name,
+                sql_handle,
+                stmtstart,
+                stmtend,
+                proc_name,
+                event_date,
+                is_victim = MAX(CONVERT(int, is_victim)),
+                inputbuf = MAX(inputbuf)
+            FROM deadlock_queries
+            GROUP BY
+                database_name,
+                sql_handle,
+                stmtstart,
+                stmtend,
+                proc_name,
+                event_date
         )
         INSERT
             #deadlock_findings WITH(TABLOCKX)
@@ -3702,10 +3727,11 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
                             COUNT_BIG(DISTINCT dq.event_date) /
                             NULLIF
                             (
-                                SUM
                                 (
-                                    COUNT_BIG(DISTINCT dq.event_date)
-                                ) OVER (),
+                                    SELECT
+                                        COUNT_BIG(DISTINCT dq3.event_date)
+                                    FROM deadlock_queries AS dq3
+                                ),
                                 0
                             )
                         )
@@ -3719,7 +3745,7 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
                     ORDER BY
                         COUNT_BIG(DISTINCT dq.event_date) DESC
                 )
-        FROM deadlock_queries AS dq
+        FROM query_events AS dq
         GROUP BY
             dq.database_name,
             dq.sql_handle,
