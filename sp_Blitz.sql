@@ -261,7 +261,7 @@ BEGIN
             FROM sys.databases AS d
             /* fn_my_permissions evaluates DATABASE permissions in the current database.
                HAS_PERMS_BY_NAME can evaluate the named database from here. #4194 */
-            WHERE HAS_PERMS_BY_NAME(d.name, N'DATABASE', N'SELECT') = 1;
+            WHERE HAS_PERMS_BY_NAME(QUOTENAME(d.name), N'DATABASE', N'SELECT') = 1;
 
             DECLARE @CheckReadPermissions TABLE
             (
