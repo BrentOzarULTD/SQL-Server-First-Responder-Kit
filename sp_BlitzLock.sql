@@ -1739,6 +1739,29 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
         WHERE  ca.dp.exist('@sqlhandle[ .= "0x0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"]') = 0
         OPTION(RECOMPILE);
 
+        /*
+        Split Database.Schema.Module from the right, because database names can contain dots.
+        These stay NULL for frames without a module name, like adhoc and unknown.
+        */
+        ALTER TABLE
+            #deadlock_stack
+        ADD
+            proc_database nvarchar(1024),
+            proc_schema nvarchar(1024),
+            proc_only nvarchar(1024);
+
+        UPDATE
+            ds
+        SET
+            ds.proc_database = LEFT(ds.proc_name, LEN(ds.proc_name) - d2.d2),
+            ds.proc_schema = SUBSTRING(ds.proc_name, LEN(ds.proc_name) - d2.d2 + 2, d2.d2 - d1.d1 - 1),
+            ds.proc_only = RIGHT(ds.proc_name, d1.d1 - 1)
+        FROM #deadlock_stack AS ds
+        CROSS APPLY (SELECT d1 = NULLIF(CHARINDEX(N'.', REVERSE(ds.proc_name)), 0)) AS d1
+        CROSS APPLY (SELECT d2 = NULLIF(CHARINDEX(N'.', REVERSE(ds.proc_name), d1.d1 + 1), 0)) AS d2
+        WHERE d2.d2 IS NOT NULL
+        OPTION(RECOMPILE);
+
         SET @d = CONVERT(varchar(40), GETDATE(), 109);
         RAISERROR('Finished at %s', 0, 1, @d) WITH NOWAIT;
 
@@ -3031,11 +3054,11 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
                 ds.event_date,
                 ds.proc_name,
                     database_name =
-                        PARSENAME(ds.proc_name, 3),
+                        ds.proc_database,
                     schema_name =
-                        PARSENAME(ds.proc_name, 2),
+                        ds.proc_schema,
                     proc_only_name =
-                        PARSENAME(ds.proc_name, 1),
+                        ds.proc_only,
                     sql_handle_csv =
                         N'''' +
                         STUFF
@@ -3060,9 +3083,9 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
                 FROM #deadlock_stack AS ds
                 WHERE ds.sql_handle <> 0x
                 GROUP BY
-                    PARSENAME(ds.proc_name, 3),
-                    PARSENAME(ds.proc_name, 2),
-                    PARSENAME(ds.proc_name, 1),
+                    ds.proc_database,
+                    ds.proc_schema,
+                    ds.proc_only,
                     ds.proc_name,
                     ds.id,
                     ds.event_date
@@ -3114,11 +3137,11 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
                     ds.proc_name,
                     ds.event_date,
                     database_name =
-                        PARSENAME(ds.proc_name, 3),
+                        ds.proc_database,
                     schema_name =
-                        PARSENAME(ds.proc_name, 2),
+                        ds.proc_schema,
                     proc_only_name =
-                        PARSENAME(ds.proc_name, 1)
+                        ds.proc_only
                 FROM #deadlock_stack AS ds
             )
             INSERT
@@ -3140,17 +3163,15 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
                    have it. sp_BlitzQueryStore (the prior FRK tool that lived here) is
                    deprecated.
 
-                   Pull @database_name from dow.database_name (derived from
-                   dow.database_id at deadlock time) rather than ds.database_name
-                   (PARSENAME(ds.proc_name, 3)). PARSENAME returns NULL for any
-                   proc_name that isn't 3-part, and QUOTENAME(NULL, '''') would
-                   NULL out the whole finding via string concat. dow.database_name
-                   is already used 4 lines up for the output column, so this stays
-                   consistent. */
+                   @database_name is the module's own database, which can differ
+                   from the database of the locked object (dow.database_name). */
                 finding =
                     N'EXECUTE sp_QuickieStore ' +
                     N'@database_name = ' +
-                    QUOTENAME(dow.database_name, N'''') +
+                    QUOTENAME(ds.database_name, N'''') +
+                    N', ' +
+                    N'@procedure_schema = ' +
+                    QUOTENAME(ds.schema_name, N'''') +
                     N', ' +
                     N'@procedure_name = ' +
                     QUOTENAME(ds.proc_only_name, N'''') +
@@ -3159,7 +3180,7 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
             JOIN #deadlock_owner_waiter AS dow
               ON dow.owner_id = ds.id
               AND dow.event_date = ds.event_date
-            WHERE ds.proc_name <> N'adhoc'
+            WHERE ds.proc_only_name IS NOT NULL
             AND (dow.database_id = @DatabaseId OR @DatabaseName IS NULL)
             AND (dow.event_date >= @StartDate OR @StartDate IS NULL)
             AND (dow.event_date < @EndDate OR @EndDate IS NULL)
@@ -3190,9 +3211,9 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
             finding_group = N'Stored Procedure Deadlocks',
             finding =
                 N'The stored procedure ' +
-                PARSENAME(ds.proc_name, 2) +
+                ds.proc_schema +
                 N'.' +
-                PARSENAME(ds.proc_name, 1) +
+                ds.proc_only +
                 N' has been involved in ' +
                 CONVERT
                 (
@@ -3207,7 +3228,7 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
         JOIN #deadlock_process AS dp
           ON dp.id = ds.id
           AND ds.event_date = dp.event_date
-        WHERE ds.proc_name <> N'adhoc'
+        WHERE ds.proc_only IS NOT NULL
         AND (ds.proc_name = @StoredProcName OR @StoredProcName IS NULL)
         AND (dp.database_name = @DatabaseName OR @DatabaseName IS NULL)
         AND (dp.event_date >= @StartDate OR @StartDate IS NULL)
@@ -3217,7 +3238,9 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
         AND (dp.login_name = @LoginName OR @LoginName IS NULL)
         GROUP BY
             dp.database_name,
-            ds.proc_name
+            ds.proc_name,
+            ds.proc_schema,
+            ds.proc_only
         OPTION(RECOMPILE);
 
         RAISERROR('Finished at %s', 0, 1, @d) WITH NOWAIT;
