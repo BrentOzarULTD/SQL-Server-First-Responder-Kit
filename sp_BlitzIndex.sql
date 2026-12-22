@@ -555,10 +555,10 @@ DROP TABLE IF EXISTS #dm_db_index_operational_stats;
 				END /* First "end" is about is_spatial */,
 				[more_info] AS 
 				CASE WHEN is_in_memory_oltp = 1 
-					THEN N'EXEC dbo.sp_BlitzInMemoryOLTP @dbName=' + QUOTENAME([database_name],N'''') + 
-					N', @tableName=' + QUOTENAME([object_name],N'''') + N';'
-				ELSE N'EXEC dbo.sp_BlitzIndex @DatabaseName=' + QUOTENAME([database_name],N'''') + 
-					N', @SchemaName=' + QUOTENAME([schema_name],N'''') + N', @TableName=' + QUOTENAME([object_name],N'''') + N';'
+					THEN N'EXEC dbo.sp_BlitzInMemoryOLTP @dbName=N' + QUOTENAME([database_name],N'''') + 
+					N', @tableName=N' + QUOTENAME([object_name],N'''') + N';'
+				ELSE N'EXEC dbo.sp_BlitzIndex @DatabaseName=N' + QUOTENAME([database_name],N'''') + 
+					N', @SchemaName=N' + QUOTENAME([schema_name],N'''') + N', @TableName=N' + QUOTENAME([object_name],N'''') + N';'
 				END
 		);
         RAISERROR (N'Adding UQ index on #IndexSanity (database_id, object_id, index_id)',0,1) WITH NOWAIT;
@@ -818,8 +818,8 @@ DROP TABLE IF EXISTS #dm_db_index_operational_stats;
                     + N')'
                     + N';'
                     ,
-                [more_info] AS N'EXEC dbo.sp_BlitzIndex @DatabaseName=' + QUOTENAME([database_name],'''') + 
-                    N', @SchemaName=' + QUOTENAME([schema_name],'''') + N', @TableName=' + QUOTENAME([table_name],'''') + N';',
+                [more_info] AS N'EXEC dbo.sp_BlitzIndex @DatabaseName=N' + QUOTENAME([database_name],'''') + 
+                    N', @SchemaName=N' + QUOTENAME([schema_name],'''') + N', @TableName=N' + QUOTENAME([table_name],'''') + N';',
 				[sample_query_plan] XML NULL
             );
 
@@ -1015,9 +1015,9 @@ DROP TABLE IF EXISTS #dm_db_index_operational_stats;
               N'.sys.index_resumable_operations WHERE [object_id] = ' +
               CONVERT(NVARCHAR(100), [object_id]) +
               N'; Old index: ' +
-              N'EXEC dbo.sp_BlitzIndex @DatabaseName=' + QUOTENAME([database_name],N'''') + 
-			  N', @SchemaName=' + QUOTENAME([schema_name],N'''') +
-              N', @TableName=' + QUOTENAME([table_name],N'''') + N';'
+              N'EXEC dbo.sp_BlitzIndex @DatabaseName=N' + QUOTENAME([database_name],N'''') + 
+			  N', @SchemaName=N' + QUOTENAME([schema_name],N'''') +
+              N', @TableName=N' + QUOTENAME([table_name],N'''') + N';'
         );
 
         /* Holds columnstore indexes on SQL Server 2022+ / Azure SQL DB whose
@@ -1645,8 +1645,8 @@ BEGIN TRY
                     JOIN    ' + QUOTENAME(@DatabaseName) + N'.sys.schemas AS sc on 
                         so.schema_id=sc.schema_id
                     where so.type in (''U'', ''V'')
-                    and so.name=' + QUOTENAME(@TableName,'''')+ N'
-                    and sc.name=' + QUOTENAME(@SchemaName,'''')+ N'
+                    and so.name=N' + QUOTENAME(@TableName,'''')+ N'
+                    and sc.name=N' + QUOTENAME(@SchemaName,'''')+ N'
                     /*Has a row in sys.indexes. This lets us get indexed views.*/
                     and exists (
                         SELECT si.name
@@ -1886,7 +1886,7 @@ BEGIN TRY
                                                                        AND us.database_id = ' + CAST(@DatabaseID AS NVARCHAR(10)) + N'
                 WHERE    si.[type] IN ( 0, 1, 2, 3, 4, 5, 6, 9 ) 
                 /* Heaps, clustered, nonclustered, XML, spatial, Cluster Columnstore, NC Columnstore, JSON */ ' +
-                CASE WHEN @TableName IS NOT NULL THEN N' and so.name=' + QUOTENAME(@TableName,N'''') + N' ' ELSE N'' END +
+                CASE WHEN @TableName IS NOT NULL THEN N' and so.name=N' + QUOTENAME(@TableName,N'''') + N' ' ELSE N'' END +
                 CASE WHEN ( @IncludeInactiveIndexes = 0
                             AND @Mode IN (0, 4)
                             AND @TableName IS NULL )
@@ -2974,7 +2974,7 @@ OPTION (RECOMPILE);';
 			EXEC ('DBCC TRACESTATUS(-1) WITH NO_INFOMSGS');			
 
 			RAISERROR (N'Gathering Temporal Table Info',0,1) WITH NOWAIT;
-			SET @dsql=N'SELECT ' + QUOTENAME(@DatabaseName,'''') + N' AS database_name,
+			SET @dsql=N'SELECT N' + QUOTENAME(@DatabaseName,'''') + N' AS database_name,
 								   DB_ID(@i_DatabaseName) AS [database_id], 
 								   s.name AS schema_name,
 								   t.name AS table_name, 
@@ -4259,7 +4259,7 @@ BEGIN
 				BEGIN
 				SELECT @ColumnList = N'''', @ColumnListWithApostrophes = N'''';
 				WITH DistinctColumns AS (
-				SELECT DISTINCT QUOTENAME(c.name) AS column_name, QUOTENAME(c.name,'''''''') AS ColumnNameWithApostrophes, c.column_id
+				SELECT DISTINCT QUOTENAME(c.name) AS column_name, N''N'' + QUOTENAME(c.name,'''''''') AS ColumnNameWithApostrophes, c.column_id
 					FROM ' + QUOTENAME(@DatabaseName) + N'.sys.partitions p
 					INNER JOIN ' + QUOTENAME(@DatabaseName) + N'.sys.columns c ON p.object_id = c.object_id
                     INNER JOIN ' + QUOTENAME(@DatabaseName) + N'.sys.index_columns ic on ic.column_id = c.column_id and ic.object_id = c.object_id AND ic.index_id = p.index_id
