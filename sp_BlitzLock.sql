@@ -3815,30 +3815,17 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
                     wait_resource =
                         dp.wait_resource COLLATE DATABASE_DEFAULT,
                     object_names =
-                        CONVERT
                         (
-                            xml,
-                            STUFF
-                            (
-                                (
-                                    SELECT DISTINCT
-                                        object_name =
-                                            NCHAR(10) +
-                                            N' <object>' +
-                                            ISNULL(c.object_name, N'') +
-                                            N'</object> ' COLLATE DATABASE_DEFAULT
-                                    FROM #deadlock_owner_waiter AS c
-                                    WHERE (dp.id = c.owner_id
-                                           OR dp.victim_id = c.waiter_id)
-                                    AND dp.event_date = c.event_date
-                                    FOR XML
-                                        PATH(N''),
-                                        TYPE
-                                ).value(N'.[1]', N'nvarchar(4000)'),
-                                1,
-                                1,
-                                N''
-                            )
+                            SELECT DISTINCT
+                                [object] =
+                                    ISNULL(c.object_name, N'') COLLATE DATABASE_DEFAULT
+                            FROM #deadlock_owner_waiter AS c
+                            WHERE (dp.id = c.owner_id
+                                   OR dp.victim_id = c.waiter_id)
+                            AND dp.event_date = c.event_date
+                            FOR XML
+                                PATH(N''),
+                                TYPE
                         ),
                     dp.wait_time,
                     dp.transaction_name,
@@ -3901,30 +3888,17 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
                     dp.log_used,
                     dp.wait_resource COLLATE DATABASE_DEFAULT,
                     object_names =
-                        CONVERT
                         (
-                            xml,
-                            STUFF
-                            (
-                                (
-                                    SELECT DISTINCT
-                                        object_name =
-                                            NCHAR(10) +
-                                            N' <object>' +
-                                            ISNULL(c.object_name, N'') +
-                                            N'</object> ' COLLATE DATABASE_DEFAULT
-                                    FROM #deadlock_owner_waiter AS c
-                                    WHERE (dp.id = c.owner_id
-                                           OR dp.victim_id = c.waiter_id)
-                                    AND dp.event_date = c.event_date
-                                    FOR XML
-                                        PATH(N''),
-                                        TYPE
-                                ).value(N'.[1]', N'nvarchar(4000)'),
-                                1,
-                                1,
-                                N''
-                            )
+                            SELECT DISTINCT
+                                [object] =
+                                    ISNULL(c.object_name, N'') COLLATE DATABASE_DEFAULT
+                            FROM #deadlock_owner_waiter AS c
+                            WHERE (dp.id = c.owner_id
+                                   OR dp.victim_id = c.waiter_id)
+                            AND dp.event_date = c.event_date
+                            FOR XML
+                                PATH(N''),
+                                TYPE
                         ),
                     dp.wait_time,
                     dp.transaction_name,
