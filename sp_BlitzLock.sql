@@ -351,7 +351,7 @@ BEGIN
     The math above uses today's UTC offset, which is wrong for dates on the other side of a
     daylight saving change. When we can get the server's time zone (2022+), use it instead.
     */
-    IF (@ProductVersionMajor >= 16 OR @Azure = 1)
+    IF (@ProductVersionMajor >= 16 OR @Azure = 1 OR @MI = 1)
     BEGIN
         EXECUTE sys.sp_executesql
             N'SELECT @tz = z.name FROM sys.time_zone_info AS z WHERE z.name = CURRENT_TIMEZONE_ID();',
