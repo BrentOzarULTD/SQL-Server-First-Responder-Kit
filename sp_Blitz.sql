@@ -720,10 +720,8 @@ BEGIN
 		SELECT @IsAzureSQLDB = CASE WHEN CONVERT(INT, SERVERPROPERTY('EngineEdition')) = 5 THEN 1 ELSE 0 END;
 
 
-			IF NOT EXISTS ( SELECT  1
-							FROM    #SkipChecks
-							WHERE   DatabaseName IS NULL AND CheckID = 106 )
-							AND (select convert(int,value_in_use) from sys.configurations where name = 'default trace enabled' ) = 1
+			IF @SkipTrace = 0
+				AND (select convert(int,value_in_use) from sys.configurations where name = 'default trace enabled' ) = 1
 			BEGIN
 
 					select @curr_tracefilename = [path] from sys.traces where is_default = 1 ;
@@ -4775,7 +4773,7 @@ END; /* Exclude SSRS category */
 						/* First, let's check that there aren't any issues with the trace files */
 						BEGIN TRY
 
-						IF @SkipTrace = 0
+						IF @SkipTrace = 0 AND @base_tracefilename IS NOT NULL
 						BEGIN
 						    INSERT INTO #fnTraceGettable
 						    	(	TextData ,
