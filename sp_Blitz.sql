@@ -743,29 +743,6 @@ BEGIN
 
 			END;
 
-		/* If the server has any databases on Antiques Roadshow, skip the checks that would break due to CTEs. */
-		IF @CheckUserDatabaseObjects = 1 AND EXISTS(SELECT * FROM sys.databases WHERE compatibility_level < 90)
-		BEGIN
-			SET @CheckUserDatabaseObjects = 0;
-			PRINT 'Databases with compatibility level < 90 found, so setting @CheckUserDatabaseObjects = 0.';
-			PRINT 'The database-level checks rely on CTEs, which are not supported in SQL 2000 compat level databases.';
-			PRINT 'Get with the cool kids and switch to a current compatibility level, Grandpa. To find the problems, run:';
-			PRINT 'SELECT * FROM sys.databases WHERE compatibility_level < 90;';
-			INSERT  INTO #BlitzResults
-			( CheckID ,
-				Priority ,
-				FindingsGroup ,
-				Finding ,
-				URL ,
-				Details
-			)
-			SELECT 204 AS CheckID ,
-					0 AS Priority ,
-					'Informational' AS FindingsGroup ,
-					'@CheckUserDatabaseObjects Disabled' AS Finding ,
-					'https://www.BrentOzar.com/blitz/' AS URL ,
-					'Since you have databases with compatibility_level < 90, we can''t run @CheckUserDatabaseObjects = 1. To find them: SELECT * FROM sys.databases WHERE compatibility_level < 90' AS Details;
-		END;
 		/* Cross-database read: Azure SQL DB rejects these names at compile time, so this runs dynamically. #4040 */
 		SET @CrossDBExists = 0;
 		IF CONVERT(INT, SERVERPROPERTY('EngineEdition')) <> 5 /* not Azure SQL DB */
@@ -785,7 +762,6 @@ BEGIN
 						INSERT INTO #SkipChecks (CheckID) VALUES (6); /* Security - Jobs Owned By Users per https://github.com/BrentOzarULTD/SQL-Server-First-Responder-Kit/issues/1919 */
 						INSERT INTO #SkipChecks (CheckID) VALUES (29); /* tables in model database created by users - not allowed */
 						INSERT INTO #SkipChecks (CheckID) VALUES (40); /* TempDB only has one data file in RDS */
-						INSERT INTO #SkipChecks (CheckID) VALUES (62); /* Database compatibility level - cannot change in RDS */
 						INSERT INTO #SkipChecks (CheckID) VALUES (68); /*Check for the last good DBCC CHECKDB date - can't run DBCC DBINFO() */
 						INSERT INTO #SkipChecks (CheckID) VALUES (69); /* High VLF check - requires DBCC LOGINFO permission */
 						INSERT INTO #SkipChecks (CheckID) VALUES (73); /* No Failsafe Operator Configured check */
@@ -3981,40 +3957,6 @@ BEGIN
 										'https://www.brentozar.com/go/32bit' AS URL ,
 										( 'This server uses the 32-bit x86 binaries for SQL Server instead of the 64-bit x64 binaries. The amount of memory available for query workspace and execution plans is heavily limited.' ) AS Details
 								WHERE   CAST(SERVERPROPERTY('edition') AS VARCHAR(100)) NOT LIKE '%64%';
-					END;
-
-				IF NOT EXISTS ( SELECT  1
-								FROM    #SkipChecks
-								WHERE   DatabaseName IS NULL AND CheckID = 62 )
-					BEGIN
-
-						IF @Debug IN (1, 2) RAISERROR('Running CheckId [%d].', 0, 1, 62) WITH NOWAIT;
-
-						INSERT  INTO #BlitzResults
-								( CheckID ,
-								  DatabaseName ,
-								  Priority ,
-								  FindingsGroup ,
-								  Finding ,
-								  URL ,
-								  Details
-								)
-								SELECT  62 AS CheckID ,
-										[name] AS DatabaseName ,
-										200 AS Priority ,
-										'Performance' AS FindingsGroup ,
-										'Old Compatibility Level' AS Finding ,
-										'https://www.brentozar.com/go/compatlevel' AS URL ,
-										( 'Database ' + [name]
-										  + ' is compatibility level '
-										  + CAST(compatibility_level AS VARCHAR(20))
-										  + ', which may cause unwanted results when trying to run queries that have newer T-SQL features.' ) AS Details
-								FROM    sys.databases
-								WHERE   name NOT IN ( SELECT DISTINCT
-																DatabaseName
-													  FROM      #SkipChecks
-													  WHERE CheckID IS NULL OR CheckID = 62)
-										AND compatibility_level <= 90;
 					END;
 
 				IF NOT EXISTS ( SELECT  1
