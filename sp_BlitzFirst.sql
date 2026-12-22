@@ -524,21 +524,16 @@ BEGIN
 		revision AS PARSENAME(CONVERT(VARCHAR(32), version), 1)
 	);
 
-    IF OBJECT_ID('tempdb..##WaitCategories') IS NULL
-		BEGIN
-			/* We reuse this one by default rather than recreate it every time. */
-			CREATE TABLE ##WaitCategories
-			(
-				WaitType NVARCHAR(60) PRIMARY KEY CLUSTERED,
-				WaitCategory NVARCHAR(128) NOT NULL,
-				Ignorable BIT DEFAULT 0
-			);
-		END; /* IF OBJECT_ID('tempdb..##WaitCategories') IS NULL */
+    /* A local table with a proc-specific name: a global one vanishes when its creator disconnects,
+       and a generic name could collide with a table the caller already has. */
+	CREATE TABLE #BlitzFirstWaitCategories
+	(
+		WaitType NVARCHAR(60) PRIMARY KEY CLUSTERED,
+		WaitCategory NVARCHAR(128) NOT NULL,
+		Ignorable BIT DEFAULT 0
+	);
 
-	IF 527 > (SELECT COALESCE(SUM(1),0) FROM ##WaitCategories)
-		BEGIN
-		    TRUNCATE TABLE ##WaitCategories;
-			INSERT INTO ##WaitCategories(WaitType, WaitCategory, Ignorable)
+			INSERT INTO #BlitzFirstWaitCategories(WaitType, WaitCategory, Ignorable)
 			VALUES ('ASYNC_IO_COMPLETION','Other Disk IO',0),
 			       ('ASYNC_NETWORK_IO','Network IO',0),
 			       ('BACKUPIO','Other Disk IO',0),
@@ -1067,7 +1062,6 @@ BEGIN
 			       ('XE_DISPATCHER_WAIT','Idle',1),
 			       ('XE_LIVE_TARGET_TVF','Other',1),
 			       ('XE_TIMER_EVENT','Idle',1);
-		END; /* IF SELECT SUM(1) FROM ##WaitCategories <> 527 */
 
 
 
@@ -1458,7 +1452,7 @@ BEGIN
 		   WHERE NOT EXISTS 
 		   (
                 SELECT *
-				FROM ##WaitCategories AS wc
+				FROM #BlitzFirstWaitCategories AS wc
 				WHERE wc.WaitType = x.wait_type
 				AND wc.Ignorable = 1
 		   )
@@ -2954,7 +2948,7 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
 		   WHERE NOT EXISTS 
 		   (
                 SELECT *
-				FROM ##WaitCategories AS wc
+				FROM #BlitzFirstWaitCategories AS wc
 				WHERE wc.WaitType = x.wait_type
 				AND wc.Ignorable = 1
 		   )
@@ -3727,7 +3721,7 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
             SELECT CAST(SUM((wNow.wait_time_ms - COALESCE(wBase.wait_time_ms, 0)) / 1000.0) AS DECIMAL(18,1)) AS NonIdleWaitSeconds
             FROM #WaitStats wNow
             LEFT OUTER JOIN #WaitStats wBase ON wNow.wait_type = wBase.wait_type AND wNow.SampleTime > wBase.SampleTime
-            LEFT OUTER JOIN ##WaitCategories wc ON wc.WaitType = wNow.wait_type
+            LEFT OUTER JOIN #BlitzFirstWaitCategories wc ON wc.WaitType = wNow.wait_type
             WHERE wNow.Pass = 2
                 AND (wc.WaitCategory IS NULL OR wc.WaitCategory <> 'Idle')
         ),
@@ -4880,10 +4874,10 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
 		/* Make sure the wait stats category table has the current number of rows */
 		SET @StringToExecute = 'USE '
             + @OutputDatabaseName
-            + '; EXEC (N''IF (SELECT COALESCE(SUM(1),0) FROM ' + REPLACE(@OutputSchemaName, N'''', N'''''') + '.' + REPLACE(@OutputTableNameWaitStats_Categories, N'''', N'''''') + ') <> (SELECT COALESCE(SUM(1),0) FROM ##WaitCategories)' + @LineFeed
+            + '; EXEC (N''IF (SELECT COALESCE(SUM(1),0) FROM ' + REPLACE(@OutputSchemaName, N'''', N'''''') + '.' + REPLACE(@OutputTableNameWaitStats_Categories, N'''', N'''''') + ') <> (SELECT COALESCE(SUM(1),0) FROM #BlitzFirstWaitCategories)' + @LineFeed
 			+ 'BEGIN ' + @LineFeed
 			+ 'TRUNCATE TABLE '  + REPLACE(@OutputSchemaName, N'''', N'''''') + '.' + REPLACE(@OutputTableNameWaitStats_Categories, N'''', N'''''') + @LineFeed
-			+ 'INSERT INTO ' + REPLACE(@OutputSchemaName, N'''', N'''''') + '.' + REPLACE(@OutputTableNameWaitStats_Categories, N'''', N'''''') + ' (WaitType, WaitCategory, Ignorable) SELECT WaitType, WaitCategory, Ignorable FROM ##WaitCategories;' + @LineFeed
+			+ 'INSERT INTO ' + REPLACE(@OutputSchemaName, N'''', N'''''') + '.' + REPLACE(@OutputTableNameWaitStats_Categories, N'''', N'''''') + ' (WaitType, WaitCategory, Ignorable) SELECT WaitType, WaitCategory, Ignorable FROM #BlitzFirstWaitCategories;' + @LineFeed
 			+ 'END'')';
 
 		EXEC(@StringToExecute);
@@ -5119,7 +5113,7 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
                     CAST((wd2.signal_wait_time_ms - wd1.signal_wait_time_ms)/1000. AS DECIMAL(18,1)) AS [Signal Wait Time (Seconds)],
 					CAST((wd2.thread_time_ms)/1000. AS DECIMAL(18,1)) AS [Total Thread Time (Seconds)]
 					) AS c
-				LEFT OUTER JOIN ##WaitCategories wcat ON wd1.wait_type = wcat.WaitType
+				LEFT OUTER JOIN #BlitzFirstWaitCategories wcat ON wd1.wait_type = wcat.WaitType
                 WHERE (wd2.waiting_tasks_count - wd1.waiting_tasks_count) > 0
                     AND wd2.wait_time_ms-wd1.wait_time_ms > 0
                 ORDER BY [Wait Time (Seconds)] DESC;
@@ -5269,7 +5263,7 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
                     CAST((wd2.signal_wait_time_ms - wd1.signal_wait_time_ms)/1000. AS DECIMAL(18,1)) AS [Signal Wait Time (Seconds)],
 					CAST((wd2.thread_time_ms)/1000. AS DECIMAL(18,1)) AS [Total Thread Time (Seconds)]
 					) AS c
-				LEFT OUTER JOIN ##WaitCategories wcat ON wd1.wait_type = wcat.WaitType
+				LEFT OUTER JOIN #BlitzFirstWaitCategories wcat ON wd1.wait_type = wcat.WaitType
                 WHERE (wd2.waiting_tasks_count - wd1.waiting_tasks_count) > 0
                     AND wd2.wait_time_ms-wd1.wait_time_ms > 0
                 ORDER BY [Wait Time (Seconds)] DESC;
@@ -5313,7 +5307,7 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
                     CAST((wd2.signal_wait_time_ms - wd1.signal_wait_time_ms)/1000. AS DECIMAL(18,1)) AS [Signal Wait Time (Seconds)],
 					CAST((wd2.thread_time_ms - wd1.thread_time_ms)/1000. AS DECIMAL(18,1)) AS [Total Thread Time (Seconds)]
 					) AS c
-				LEFT OUTER JOIN ##WaitCategories wcat ON wd1.wait_type = wcat.WaitType
+				LEFT OUTER JOIN #BlitzFirstWaitCategories wcat ON wd1.wait_type = wcat.WaitType
                 WHERE (wd2.waiting_tasks_count - wd1.waiting_tasks_count) > 0
                     AND wd2.wait_time_ms-wd1.wait_time_ms > 0
                 ORDER BY [Wait Time (Seconds)] DESC;
