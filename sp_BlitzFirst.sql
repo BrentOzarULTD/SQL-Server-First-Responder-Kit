@@ -2578,7 +2578,7 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
                                     '    CROSS APPLY sys.dm_db_stats_properties(stat.object_id, stat.stats_id) AS sp  ' + @LineFeed +
                                     '    WHERE sp.last_updated > DATEADD(MI, -15, (CASE WHEN SERVERPROPERTY(''EngineEdition'') = 5 THEN GETUTCDATE() ELSE GETDATE() END))' + @LineFeed +
                                     '    AND obj.is_ms_shipped = 0' + @LineFeed +
-                                    '    AND ''[?]'' <> ''[tempdb]'';' + @LineFeed +
+                                    '    AND DB_NAME() <> N''tempdb'';' + @LineFeed +
                                     'END TRY' + @LineFeed +
                                     'BEGIN CATCH' + @LineFeed +
                                     '    IF (ERROR_NUMBER() = 1222)' + @LineFeed +
@@ -2607,9 +2607,20 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
 			IF SERVERPROPERTY('EngineEdition') <> 5 /*SERVERPROPERTY('Edition') <> 'SQL Azure'*/
 			BEGIN
 				BEGIN TRY
-					/* Avoid binding this SQL Server-only dependency on Azure SQL DB. */
-					DECLARE @ForEachDatabase sysname = N'sp_MSforeachdb';
-					EXEC @ForEachDatabase @StringToExecute;
+					/* Loop ourselves because sp_MSforeachdb breaks on database names containing ] */
+					DECLARE @StatsDatabaseName sysname, @StatsStringToExecute NVARCHAR(MAX);
+					DECLARE stats_databases CURSOR LOCAL STATIC FORWARD_ONLY READ_ONLY FOR
+						SELECT name FROM sys.databases WHERE state = 0 AND HAS_DBACCESS(name) = 1;
+					OPEN stats_databases;
+					FETCH NEXT FROM stats_databases INTO @StatsDatabaseName;
+					WHILE @@FETCH_STATUS = 0
+					BEGIN
+						SET @StatsStringToExecute = REPLACE(@StringToExecute, N'USE [?];', N'USE ' + QUOTENAME(@StatsDatabaseName) + N';');
+						EXEC sys.sp_executesql @StatsStringToExecute;
+						FETCH NEXT FROM stats_databases INTO @StatsDatabaseName;
+					END;
+					CLOSE stats_databases;
+					DEALLOCATE stats_databases;
 				END TRY
 				BEGIN CATCH
 					IF (ERROR_NUMBER() = 1222)
