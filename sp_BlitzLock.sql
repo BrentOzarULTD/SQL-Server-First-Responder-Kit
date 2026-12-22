@@ -2301,8 +2301,8 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
             LEFT JOIN #agent_job AS aj
               ON  dp.event_date = aj.event_date
               AND dp.id = aj.id
-            WHERE ISNULL(LEFT(dp.client_app, 128), N'') <> @AppName
-            AND   ISNULL(LEFT(aj.client_app, 128), N'') <> @AppName
+            WHERE (dp.client_app IS NULL OR LEFT(dp.client_app, 128) <> @AppName)
+            AND   (aj.client_app IS NULL OR LEFT(aj.client_app, 128) <> @AppName)
             OPTION(RECOMPILE);
 
             DELETE
