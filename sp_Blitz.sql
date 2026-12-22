@@ -9020,6 +9020,8 @@ EXEC dbo.sp_ineachdb @suppress_quotename = 1, @command = 'USE [?]; SET TRANSACTI
 						INSERT  INTO #TraceStatus
 								EXEC ( ' DBCC TRACESTATUS(-1) WITH NO_INFOMSGS'
 									);
+						/* TRACESTATUS(-1) also returns flags set only for this session. */
+						DELETE FROM #TraceStatus WHERE Global = 0;
 						INSERT  INTO #BlitzResults
 								( CheckID ,
 								  Priority ,
