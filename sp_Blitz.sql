@@ -6085,7 +6085,7 @@ IF NOT EXISTS ( SELECT  1
 							( 'You have Buffer Pool Extensions enabled, and one lives here: ' +
 								[path] +
 								'. It''s currently ' +
-								CASE WHEN [current_size_in_kb] / 1024. / 1024. > 0
+								CASE WHEN [current_size_in_kb] >= 1048576
 																	 THEN CAST([current_size_in_kb] / 1024. / 1024. AS VARCHAR(100))
 																		  + ' GB'
 																	 ELSE CAST([current_size_in_kb] / 1024. AS VARCHAR(100))
@@ -9494,7 +9494,7 @@ IF NOT EXISTS ( SELECT  1
 							'Locked Pages In Memory Enabled' AS [Finding] ,
 							'https://www.brentozar.com/go/lpim' AS [URL] ,
 							( 'You currently have '
-							  + CASE WHEN [dopm].[locked_page_allocations_kb] / 1024. / 1024. > 0
+							  + CASE WHEN [dopm].[locked_page_allocations_kb] >= 1048576
 									 THEN CAST([dopm].[locked_page_allocations_kb] / 1024 / 1024 AS VARCHAR(100))
 										  + ' GB'
 									 ELSE CAST([dopm].[locked_page_allocations_kb] / 1024 AS VARCHAR(100))
