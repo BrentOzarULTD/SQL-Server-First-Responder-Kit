@@ -10537,8 +10537,17 @@ IF NOT EXISTS ( SELECT  1
                                     DROP TABLE IF EXISTS #localadmins;
                                     CREATE TABLE #localadmins (cmdshell_output NVARCHAR(1000));
                                     
-                                    INSERT INTO #localadmins
-                                    EXEC /**/xp_cmdshell/**/ N'net localgroup administrators' /* added comments around command since some firewalls block this string TL 20210221 */
+                                    /* language specific call of xp cmdshell */
+                                    IF (SELECT os_language_version FROM sys.dm_os_windows_info) = 1031 /* os language code for German, see #3673 */
+                                    BEGIN
+                                        INSERT INTO #localadmins
+                                        EXEC /**/xp_cmdshell/**/ N'net localgroup Administratoren' /* german */
+                                    END
+                                    ELSE
+                                    BEGIN
+                                        INSERT INTO #localadmins
+                                        EXEC /**/xp_cmdshell/**/ N'net localgroup administrators' /* added comments around command since some firewalls block this string TL 20210221 */
+                                    END
                                     
                                     IF EXISTS (SELECT 1 
                                                 FROM #localadmins 
