@@ -4147,16 +4147,11 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
                             WHEN dp.is_victim = 1
                             OR   dp.victim_id IS NULL
                             THEN 1
-                            /*Other threads of a victim's session*/
-                            WHEN EXISTS
-                                 (
-                                     SELECT
-                                         1/0
-                                     FROM #deadlock_process AS dpv
-                                     WHERE dpv.event_date = dp.event_date
-                                     AND   dpv.spid = dp.spid
-                                     AND   dpv.is_victim = 1
-                                 )
+                            /*
+                            Other threads of a victim's session. Look in the graph, because
+                            @DatabaseName and other filters may have removed the victim thread.
+                            */
+                            WHEN dp.deadlock_graph.exist('/deadlock/process-list/process[@spid = sql:column("dp.spid") and @id = /deadlock/victim-list/victimProcess/@id]') = 1
                             THEN 1
                             ELSE 0
                         END,
