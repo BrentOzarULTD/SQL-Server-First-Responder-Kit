@@ -3561,18 +3561,18 @@ SELECT
             CASE WHEN is_primary_key=1 THEN
                 N'ALTER TABLE ' + QUOTENAME([database_name]) + N'.' + QUOTENAME([schema_name]) +
                     N'.' + QUOTENAME([object_name]) + 
-                    N' ADD CONSTRAINT [' +
-                    index_name + 
-                    N'] PRIMARY KEY ' + 
+                    N' ADD CONSTRAINT ' +
+                    QUOTENAME(index_name) + 
+                    N' PRIMARY KEY ' + 
                     CASE WHEN index_id=1 THEN N'CLUSTERED (' ELSE N'(' END +
                     key_column_names_with_sort_order_no_types + N' )' 
 				WHEN is_unique_constraint = 1 AND is_primary_key = 0
 				THEN
 			   N'ALTER TABLE ' + QUOTENAME([database_name]) + N'.' + QUOTENAME([schema_name]) +
                     N'.' + QUOTENAME([object_name]) + 
-                    N' ADD CONSTRAINT [' +
-                    index_name + 
-                    N'] UNIQUE ' + 
+                    N' ADD CONSTRAINT ' +
+                    QUOTENAME(index_name) + 
+                    N' UNIQUE ' + 
                     CASE WHEN index_id=1 THEN N'CLUSTERED (' ELSE N'(' END +
                     key_column_names_with_sort_order_no_types + N' )' 
 				WHEN is_CX_columnstore= 1 THEN
@@ -3583,8 +3583,8 @@ SELECT
                 CASE WHEN index_id=1 THEN N'CLUSTERED ' ELSE N'' END +
                 CASE WHEN is_NC_columnstore=1 THEN N'NONCLUSTERED COLUMNSTORE ' 
                 ELSE N'' END +
-                N'INDEX ['
-                        + index_name + N'] ON ' + 
+                N'INDEX '
+                        + QUOTENAME(index_name) + N' ON ' + 
                     QUOTENAME([database_name]) + N'.' + 
                     QUOTENAME([schema_name]) + N'.' + QUOTENAME([object_name]) + 
                         CASE WHEN is_NC_columnstore=1 THEN 
