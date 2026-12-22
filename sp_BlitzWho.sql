@@ -138,12 +138,7 @@ DECLARE  @ProductVersion NVARCHAR(128) = CAST(SERVERPROPERTY('ProductVersion') A
 												 FOR
 												 XML PATH('''') ) AS session_wait_info
 										FROM sys.dm_exec_session_wait_stats AS wait ) AS wt2
-						ON   s.session_id = wt2.session_id
-						LEFT JOIN sys.dm_exec_query_stats AS session_stats
-						ON   r.sql_handle = session_stats.sql_handle
-								AND r.plan_handle = session_stats.plan_handle
-						  AND r.statement_start_offset = session_stats.statement_start_offset
-						  AND r.statement_end_offset = session_stats.statement_end_offset' 
+						ON   s.session_id = wt2.session_id' 
 		,@ObjectFullName NVARCHAR(2000)
 		,@OutputTableNameQueryStats_View NVARCHAR(256)
 		,@LineFeed NVARCHAR(MAX) /* Had to set as MAX up from 10 as it was truncating the view creation*/;
@@ -718,7 +713,8 @@ SELECT @StringToExecute = N' CASE WHEN YEAR(s.last_request_start_time) = 1900 TH
 			       qmg.query_cost ,
 			       s.status ,
 					CASE
-						WHEN s.status <> ''sleeping'' THEN COALESCE(wt.wait_info, RTRIM(blocked.lastwaittype) + '' ('' + CONVERT(VARCHAR(10), blocked.waittime) + '')'' ) 
+						/* blocked can also match when this session is the blocker. Then the wait belongs to the other session. */
+						WHEN s.status <> ''sleeping'' THEN COALESCE(wt.wait_info, CASE WHEN s.session_id = blocked.session_id THEN RTRIM(blocked.lastwaittype) + '' ('' + CONVERT(VARCHAR(10), blocked.waittime) + '')'' END )
 						ELSE NULL
 					END AS wait_info ,
 					r.wait_resource ,'
@@ -867,12 +863,13 @@ SELECT @StringToExecute = N' CASE WHEN YEAR(s.last_request_start_time) = 1900 TH
 						    XML PATH('''') ) AS wait_info
 					    FROM sys.dm_os_waiting_tasks AS wait ) AS wt
 					    ON   s.session_id = wt.session_id
+' + CASE WHEN @ExpertMode = 1 THEN N'
 	    LEFT JOIN sys.dm_exec_query_stats AS query_stats
 	    ON   r.sql_handle = query_stats.sql_handle
 			    AND r.plan_handle = query_stats.plan_handle
 		    AND r.statement_start_offset = query_stats.statement_start_offset
 		    AND r.statement_end_offset = query_stats.statement_end_offset
-	    '
+' ELSE N'' END
 	    +
 	    @SessionWaitsSQL
 	    +
@@ -927,7 +924,7 @@ SELECT @StringToExecute = N' CASE WHEN YEAR(s.last_request_start_time) = 1900 TH
 			    WHEN @ShowSleepingSPIDs = 0 THEN
 			    N' AND COALESCE(DB_NAME(r.database_id), DB_NAME(blocked.dbid)) IS NOT NULL'
 			    WHEN @ShowSleepingSPIDs = 1 THEN
-			    N' AND (COALESCE(DB_NAME(r.database_id), DB_NAME(blocked.dbid)) IS NOT NULL OR COALESCE(r.open_transaction_count, blocked.open_tran) >= 1)'
+			    N' AND (COALESCE(DB_NAME(r.database_id), DB_NAME(blocked.dbid)) IS NOT NULL OR COALESCE(s.open_transaction_count, r.open_transaction_count, blocked.open_tran) >= 1)'
 			    ELSE N'' END;
 
 
