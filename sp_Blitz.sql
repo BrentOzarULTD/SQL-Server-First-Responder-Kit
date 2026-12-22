@@ -4763,7 +4763,8 @@ END; /* Exclude SSRS category */
 						                        ( 'Files for this database are on: ' + LEFT(mf.physical_name, 30)) AS Details
 				                        FROM    sys.databases d
                                           INNER JOIN sys.master_files mf ON d.database_id = mf.database_id
-				                        WHERE mf.physical_name LIKE 'http://%'
+				                        WHERE (mf.physical_name LIKE 'http://%' OR mf.physical_name LIKE 'https://%')
+				                        AND SERVERPROPERTY('EngineEdition') NOT IN (5, 8) /* Azure SQL DB and Managed Instance always store files in Azure */
 						                        AND d.name NOT IN ( SELECT DISTINCT
 													                        DatabaseName
 											                        FROM    #SkipChecks
