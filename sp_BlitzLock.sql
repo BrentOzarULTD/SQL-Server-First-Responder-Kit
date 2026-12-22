@@ -1753,8 +1753,8 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
         UPDATE
             ds
         SET
-            ds.proc_database = LEFT(ds.proc_name, LEN(ds.proc_name) - d2.d2),
-            ds.proc_schema = SUBSTRING(ds.proc_name, LEN(ds.proc_name) - d2.d2 + 2, d2.d2 - d1.d1 - 1),
+            ds.proc_database = LEFT(ds.proc_name, DATALENGTH(ds.proc_name) / 2 - d2.d2),
+            ds.proc_schema = SUBSTRING(ds.proc_name, DATALENGTH(ds.proc_name) / 2 - d2.d2 + 2, d2.d2 - d1.d1 - 1),
             ds.proc_only = RIGHT(ds.proc_name, d1.d1 - 1)
         FROM #deadlock_stack AS ds
         CROSS APPLY (SELECT d1 = NULLIF(CHARINDEX(N'.', REVERSE(ds.proc_name)), 0)) AS d1
@@ -3118,7 +3118,7 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
         AND (dow.database_id = @DatabaseId OR @DatabaseName IS NULL)
         AND (dow.event_date >= @StartDate OR @StartDate IS NULL)
         AND (dow.event_date < @EndDate OR @EndDate IS NULL)
-        AND ds.proc_name NOT LIKE 'Unknown%'
+        AND (ds.proc_only_name IS NOT NULL OR ds.proc_name = N'adhoc') /*skips unknown frames*/
         OPTION(RECOMPILE);
 
         RAISERROR('Finished at %s', 0, 1, @d) WITH NOWAIT;
