@@ -3707,13 +3707,13 @@ BEGIN
 			CONVERT(VARCHAR(10), (sz.page_io_latch_wait_in_ms / 1000) / 86400) + ':' + CONVERT(VARCHAR(20), DATEADD(s, (sz.page_io_latch_wait_in_ms / 1000), 0), 108) AS page_io_latch_wait_time,
             ct.create_tsql,
             CASE 
-                WHEN s.is_primary_key = 1 AND s.index_definition <> '[HEAP]'
+                WHEN s.is_primary_key = 1 AND s.index_id <> 0
                 THEN N'--ALTER TABLE ' + QUOTENAME(s.[database_name]) + N'.' + QUOTENAME(s.[schema_name]) + N'.' + QUOTENAME(s.[object_name])
                         + N' DROP CONSTRAINT ' + QUOTENAME(s.index_name) + N';'
-                WHEN s.is_primary_key = 0 AND is_unique_constraint = 1 AND s.index_definition <> '[HEAP]'
+                WHEN s.is_primary_key = 0 AND is_unique_constraint = 1 AND s.index_id <> 0
                 THEN N'--ALTER TABLE ' + QUOTENAME(s.[database_name]) + N'.' + QUOTENAME(s.[schema_name]) + N'.' + QUOTENAME(s.[object_name])
                         + N' DROP CONSTRAINT ' + QUOTENAME(s.index_name) + N';'
-                WHEN s.is_primary_key = 0 AND s.index_definition <> '[HEAP]'
+                WHEN s.is_primary_key = 0 AND s.index_id <> 0
                     THEN N'--DROP INDEX '+ QUOTENAME(s.index_name) + N' ON ' + QUOTENAME(s.[database_name]) + N'.' + 
                         QUOTENAME(s.[schema_name]) + N'.' + QUOTENAME(s.[object_name]) + N';'
                 ELSE N''
@@ -7435,19 +7435,19 @@ BEGIN
 										i.[object_name] AS [Object Name], 
 										ISNULL(i.index_name, '''') AS [Index Name],
                                         CASE 
-						                    WHEN i.is_primary_key = 1 AND i.index_definition <> ''[HEAP]''
+						                    WHEN i.is_primary_key = 1 AND i.index_id <> 0
 							                    THEN N''--ALTER TABLE '' + QUOTENAME(i.[database_name]) + N''.'' + QUOTENAME(i.[schema_name]) + N''.'' + QUOTENAME(i.[object_name]) +
 							                         N'' DROP CONSTRAINT '' + QUOTENAME(i.index_name) + N'';''
-						                    WHEN i.is_primary_key = 0 AND i.is_unique_constraint = 1 AND i.index_definition <> ''[HEAP]''
+						                    WHEN i.is_primary_key = 0 AND i.is_unique_constraint = 1 AND i.index_id <> 0
 							                    THEN N''--ALTER TABLE '' + QUOTENAME(i.[database_name]) + N''.'' + QUOTENAME(i.[schema_name]) + N''.'' + QUOTENAME(i.[object_name]) +
 							                         N'' DROP CONSTRAINT '' + QUOTENAME(i.index_name) + N'';''
-						                    WHEN i.is_primary_key = 0 AND i.index_definition <> ''[HEAP]''
+						                    WHEN i.is_primary_key = 0 AND i.index_id <> 0
 						                        THEN N''--DROP INDEX ''+ QUOTENAME(i.index_name) + N'' ON '' + QUOTENAME(i.[database_name]) + N''.'' +
 							                         QUOTENAME(i.[schema_name]) + N''.'' + QUOTENAME(i.[object_name]) + N'';''
 						                ELSE N''''
 						                END AS [Drop TSQL],
 					                    CASE 
-						                    WHEN i.index_definition = ''[HEAP]'' THEN N''''
+						                    WHEN i.index_id = 0 THEN N''''
 					                            ELSE N''--'' + ict.create_tsql END AS [Create TSQL],
 										CAST(i.index_id AS NVARCHAR(10))AS [Index ID],
 										db_schema_object_indexid AS [Details: schema.table.index(indexid)], 
@@ -7612,19 +7612,19 @@ BEGIN
 					i.modify_date AS [Modify Date],
 					more_info AS [More Info],
                     CASE 
-						 WHEN i.is_primary_key = 1 AND i.index_definition <> '[HEAP]'
+						 WHEN i.is_primary_key = 1 AND i.index_id <> 0
 							THEN N'--ALTER TABLE ' + QUOTENAME(i.[database_name]) + N'.' + QUOTENAME(i.[schema_name]) + N'.' + QUOTENAME(i.[object_name])
 							     + N' DROP CONSTRAINT ' + QUOTENAME(i.index_name) + N';'
-						 WHEN i.is_primary_key = 0 AND i.is_unique_constraint = 1 AND i.index_definition <> '[HEAP]'
+						 WHEN i.is_primary_key = 0 AND i.is_unique_constraint = 1 AND i.index_id <> 0
 							THEN N'--ALTER TABLE ' + QUOTENAME(i.[database_name]) + N'.' + QUOTENAME(i.[schema_name]) + N'.' + QUOTENAME(i.[object_name])
 							     + N' DROP CONSTRAINT ' + QUOTENAME(i.index_name) + N';'
-						 WHEN i.is_primary_key = 0 AND i.index_definition <> '[HEAP]'
+						 WHEN i.is_primary_key = 0 AND i.index_id <> 0
 						     THEN N'--DROP INDEX '+ QUOTENAME(i.index_name) + N' ON ' + QUOTENAME(i.[database_name]) + N'.' + 
 							     QUOTENAME(i.[schema_name]) + N'.' + QUOTENAME(i.[object_name]) + N';'
 						 ELSE N''
 						 END AS [Drop TSQL],
 					CASE 
-						WHEN i.index_definition = '[HEAP]' THEN N''
+						WHEN i.index_id = 0 THEN N''
 					    ELSE N'--' + ict.create_tsql END AS [Create TSQL], 
 					1 AS [Display Order]
             INTO #Mode2Temp
