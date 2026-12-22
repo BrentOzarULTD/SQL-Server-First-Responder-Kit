@@ -397,7 +397,7 @@ BEGIN
                 (28, N'[msdb].[sys].[tables]', N'name, create_date, is_ms_shipped'),
                 (29, N'[model].[sys].[tables]', N'name, create_date, is_ms_shipped'),
                 (6, N'[msdb].[dbo].[sysjobs]', N'name, enabled, owner_sid'),
-                (57, N'[msdb].[dbo].[sysjobs]', N'job_id, name'),
+                (57, N'[msdb].[dbo].[sysjobs]', N'job_id, name, enabled'),
                 (57, N'[msdb].[dbo].[sysjobschedules]', N'schedule_id, job_id'),
                 (57, N'[msdb].[dbo].[sysschedules]', N'schedule_id, freq_type, enabled'),
                 (79, N'[msdb].[dbo].[sysjobs]', N'job_id, name, enabled'),
@@ -3897,7 +3897,8 @@ BEGIN
 										JOIN msdb.dbo.sysjobschedules jsched ON sched.schedule_id = jsched.schedule_id
 										JOIN msdb.dbo.sysjobs j ON jsched.job_id = j.job_id
 								WHERE   sched.freq_type = 64
-								        AND sched.enabled = 1;';
+								        AND sched.enabled = 1
+								        AND j.enabled = 1;';
 						END;
 					END;
 
