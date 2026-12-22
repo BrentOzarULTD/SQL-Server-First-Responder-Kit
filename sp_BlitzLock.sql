@@ -2736,16 +2736,11 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
             SELECT
                 dp.database_name,
                 dow.object_name,
-                lock =
-                    CASE
-                        WHEN CHARINDEX(N':', dp.wait_resource) > 0
-                        THEN LEFT(dp.wait_resource, CHARINDEX(N':', dp.wait_resource) - 1)
-                        ELSE dp.wait_resource
-                    END,
+                lock = dow.lock_type,
                 lock_count = CONVERT(nvarchar(20), COUNT_BIG(DISTINCT dp.event_date))
             FROM #deadlock_process AS dp
             JOIN #deadlock_owner_waiter AS dow
-              ON (dp.id = dow.owner_id OR dp.victim_id = dow.waiter_id)
+              ON (dp.id = dow.owner_id OR dp.id = dow.waiter_id)
              AND dp.event_date = dow.event_date
             WHERE (dp.database_name = @DatabaseName OR @DatabaseName IS NULL)
               AND (dp.event_date >= @StartDate OR @StartDate IS NULL)
@@ -2758,11 +2753,7 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
             GROUP BY
                 dp.database_name,
                 dow.object_name,
-                CASE
-                    WHEN CHARINDEX(N':', dp.wait_resource) > 0
-                    THEN LEFT(dp.wait_resource, CHARINDEX(N':', dp.wait_resource) - 1)
-                    ELSE dp.wait_resource
-                END
+                dow.lock_type
         )
         INSERT #deadlock_findings WITH (TABLOCKX)
         (
