@@ -10412,7 +10412,7 @@ IF NOT EXISTS ( SELECT  1
 														AS NUMERIC(18,1)) AS NVARCHAR(40)) + N'% of waits, ' + */
 													CAST(CAST(
 														100. * SUM(os.signal_wait_time_ms) OVER (PARTITION BY os.wait_type)
-														/ (1. * SUM(os.wait_time_ms) OVER ())
+														/ (1. * SUM(os.wait_time_ms) OVER (PARTITION BY os.wait_type))
 														AS NUMERIC(18,1)) AS NVARCHAR(40)) + N'% signal wait, ' +
 													CAST(SUM(os.waiting_tasks_count) OVER (PARTITION BY os.wait_type) AS NVARCHAR(40)) + N' waiting tasks, ' +
 													CAST(CASE WHEN  SUM(os.waiting_tasks_count) OVER (PARTITION BY os.wait_type) > 0
