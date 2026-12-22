@@ -369,7 +369,21 @@ OPTION (MAXRECURSION 0);
   WHILE @@FETCH_STATUS <> -1
   BEGIN
     SET @thisdb = CASE WHEN @suppress_quotename = 1 THEN @db ELSE @dbq END;
-    SET @cmd = REPLACE(@command, @replace_character, REPLACE(@thisdb,'''',''''''));
+    /* In USE [?] the name is an identifier. Bare placeholders still need literal escaping.
+       Only scan the original command so a placeholder in a database name is never expanded again. */
+    DECLARE @bracketed nchar(3) = N'[' + @replace_character + N']',
+            @start int = 1,
+            @pos int = CASE WHEN @suppress_quotename = 1
+                            THEN CHARINDEX(N'[' + @replace_character + N']', @command) ELSE 0 END,
+            @literal nvarchar(516) = REPLACE(@thisdb,'''','''''');
+    SET @cmd = N'';
+    WHILE @pos > 0
+    BEGIN
+      SET @cmd += REPLACE(SUBSTRING(@command, @start, @pos - @start), @replace_character, @literal) + @dbq;
+      SET @start = @pos + 3;
+      SET @pos = CHARINDEX(@bracketed, @command, @start);
+    END
+    SET @cmd += REPLACE(SUBSTRING(@command, @start, 2147483647), @replace_character, @literal);
 
     BEGIN TRY
       IF @print_dbname = 1
