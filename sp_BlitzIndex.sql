@@ -1834,7 +1834,7 @@ BEGIN TRY
                         CASE when si.type = 6 THEN 1 ELSE 0 END AS is_NC_columnstore,
                         CASE when si.type = 5 then 1 else 0 end as is_CX_columnstore,
                         CASE when si.type = 9 then 1 else 0 end as is_json,
-                        CASE when si.data_space_id = 0 then 1 else 0 end as is_in_memory_oltp,
+                        CASE when si.data_space_id = 0 AND si.is_hypothetical = 0 then 1 else 0 end as is_in_memory_oltp,
                         si.is_disabled,
                         si.is_hypothetical, 
                         si.is_padded, 
