@@ -4608,23 +4608,15 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
 
         SET @ObjectFullName = @OutputDatabaseName + N'.' + @OutputSchemaName + N'.' +  @OutputTableNamePerfmonStatsActuals_View;
 
-        /* If the view exists without the most recently added columns, drop it. See Github #2162. */
-        IF OBJECT_ID(@ObjectFullName) IS NOT NULL
-            BEGIN
-            SET @StringToExecute = N'USE ' + @OutputDatabaseName + N'; IF NOT EXISTS (SELECT * FROM ' + @OutputDatabaseName + N'.sys.all_columns 
-                WHERE object_id = (OBJECT_ID(N''' + REPLACE(@ObjectFullName, N'''', N'''''') + N''')) AND name = ''JoinKey'')
-                OR CHARINDEX(N''/* FRK_Actuals_v2 */'', OBJECT_DEFINITION(OBJECT_ID(N''' + REPLACE(@ObjectFullName, N'''', N'''''') + N'''))) = 0
-                DROP VIEW ' + @OutputSchemaName + N'.' + @OutputTableNamePerfmonStatsActuals_View + N';';
-
-            EXEC(@StringToExecute);
-            END
-
         /* Create the second view */
-        IF OBJECT_ID(@ObjectFullName) IS NULL
-            BEGIN
-            SET @StringToExecute = 'USE '
+        /* Upgrade existing views in place to preserve permissions. */
+        BEGIN
+            SET @StringToExecute = CONVERT(nvarchar(max), N'USE ')
                 + @OutputDatabaseName
-                + '; EXEC (N''CREATE VIEW '
+                + '; IF NOT EXISTS (SELECT 1 FROM sys.sql_modules'
+                + ' WHERE object_id = OBJECT_ID(@ViewName)'
+                + ' AND CHARINDEX(''/* FRK_Actuals_v2 */'', definition) > 0)'
+                + ' EXEC (N''CREATE OR ALTER VIEW '
                 + REPLACE(@OutputSchemaName, N'''', N'''''') + '.'
                 + REPLACE(@OutputTableNamePerfmonStatsActuals_View, N'''', N'''''') + ' AS /* FRK_Actuals_v2 */ ' + @LineFeed
                 + 'WITH PERF_AVERAGE_BULK AS' + @LineFeed
@@ -4743,7 +4735,7 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
                 + '       ServerName + CAST(CheckDate AS NVARCHAR(50)) AS JoinKey' + @LineFeed
                 + 'FROM   PERF_COUNTER_RAWCOUNT;'')';
 
-			EXEC(@StringToExecute);
+			EXEC sys.sp_executesql @StringToExecute, N'@ViewName nvarchar(776)', @ViewName = @ObjectFullName;
             END;
 
 
