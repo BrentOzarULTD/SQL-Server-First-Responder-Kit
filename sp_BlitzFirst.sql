@@ -2706,13 +2706,7 @@ If one of them is a lead blocker, consider killing that query.'' AS HowToStopit,
 	END
 	IF CAST(SERVERPROPERTY('edition') AS VARCHAR(100)) LIKE '%64%' AND SERVERPROPERTY('EngineEdition') <> 5
 		BEGIN
-		IF @logical_processors <= 4
-			SET @max_worker_threads = 512;
-		ELSE IF @logical_processors > 64 AND 
-			((@v = 13 AND @build >= 5026) OR @v >= 14)
-			SET @max_worker_threads = 512 + ((@logical_processors - 4) * 32)
-		ELSE
-			SET @max_worker_threads = 512 + ((@logical_processors - 4) * 16)
+		SELECT @max_worker_threads = max_workers_count FROM sys.dm_os_sys_info;
 
 		IF @max_worker_threads > 0
 			BEGIN
