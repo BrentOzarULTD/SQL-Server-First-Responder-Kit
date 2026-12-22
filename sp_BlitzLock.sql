@@ -1708,7 +1708,9 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
             FROM #dd AS dd
             CROSS APPLY dd.deadlock_xml.nodes('//deadlock/process-list/process') AS ca(dp)
             WHERE (ca.dp.exist('@currentdb[. = sql:variable("@DatabaseId")]') = 1 OR @DatabaseName IS NULL)
-            AND   (ca.dp.exist('@clientapp[. = sql:variable("@AppName")]') = 1 OR @AppName IS NULL)
+            AND   (ca.dp.value('@clientapp', 'nvarchar(1024)') = @AppName
+                   OR ca.dp.value('@clientapp', 'nvarchar(1024)') LIKE N'SQLAgent - %' /*checked again after job names are looked up*/
+                   OR @AppName IS NULL)
             AND   (ca.dp.exist('@hostname[. = sql:variable("@HostName")]') = 1 OR @HostName IS NULL)
             AND   (ca.dp.exist('@loginname[. = sql:variable("@LoginName")]') = 1 OR @LoginName IS NULL)
         ) AS q
@@ -2289,6 +2291,36 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
           AND dp.victim_id = aj.victim_id
           AND dp.id = aj.id
         OPTION(RECOMPILE);
+
+        /*Finish applying @AppName: Agent jobs can match on the original name or the translated name*/
+        IF @AppName IS NOT NULL
+        BEGIN
+            DELETE
+                dp
+            FROM #deadlock_process AS dp
+            LEFT JOIN #agent_job AS aj
+              ON  dp.event_date = aj.event_date
+              AND dp.id = aj.id
+            WHERE ISNULL(LEFT(dp.client_app, 128), N'') <> @AppName
+            AND   ISNULL(LEFT(aj.client_app, 128), N'') <> @AppName
+            OPTION(RECOMPILE);
+
+            DELETE
+                aj
+            FROM #agent_job AS aj
+            WHERE NOT EXISTS
+            (
+                SELECT
+                    1/0
+                FROM #deadlock_process AS dp
+                WHERE dp.event_date = aj.event_date
+                AND   dp.id = aj.id
+            )
+            OPTION(RECOMPILE);
+
+            /*Every process left matches, so the later @AppName filters have nothing to do*/
+            SET @AppName = NULL;
+        END;
 
         SET @d = CONVERT(varchar(40), GETDATE(), 109);
         RAISERROR('Finished at %s', 0, 1, @d) WITH NOWAIT;
