@@ -1787,7 +1787,10 @@ BEGIN
 						SET @CrossDBDate = NULL;
 						IF CONVERT(INT, SERVERPROPERTY('EngineEdition')) <> 5 /* not Azure SQL DB */
 						BEGIN
-						EXEC sys.sp_executesql N'SELECT @r = (SELECT TOP 1 backup_start_date FROM msdb.dbo.backupset ORDER BY backup_start_date);',
+						EXEC sys.sp_executesql N'SELECT @r = (SELECT MIN(bs.backup_start_date)
+							FROM msdb.dbo.backupset bs
+							WHERE NOT EXISTS (SELECT 1 FROM msdb.dbo.restorehistory rh
+							                  WHERE rh.destination_database_name = bs.database_name));',
 						    N'@r DATETIME OUTPUT', @r = @CrossDBDate OUTPUT;
 						END;
 
@@ -1796,11 +1799,6 @@ BEGIN
 						BEGIN
 
 						IF @Debug IN (1, 2) RAISERROR('Running CheckId [%d].', 0, 1, 3) WITH NOWAIT;
-						/* Cross-database read: Azure SQL DB rejects these names at compile time, so this runs dynamically. #4040 */
-						IF CONVERT(INT, SERVERPROPERTY('EngineEdition')) <> 5 /* not Azure SQL DB */
-						BEGIN
-						EXEC sys.sp_executesql N'
-
 						INSERT  INTO #BlitzResults
 								( CheckID ,
 								  DatabaseName ,
@@ -1810,20 +1808,15 @@ BEGIN
 								  URL ,
 								  Details
 								)
-								SELECT TOP 1
+								SELECT
 										3 AS CheckID ,
-										''msdb'' ,
+										'msdb' ,
 										200 AS Priority ,
-										''Backup'' AS FindingsGroup ,
-										''MSDB Backup History Not Purged'' AS Finding ,
-										''https://www.brentozar.com/go/history'' AS URL ,
-										( ''Database backup history retained back to ''
-										  + CAST(bs.backup_start_date AS VARCHAR(20)) ) AS Details
-								FROM    msdb.dbo.backupset bs
-                                LEFT OUTER JOIN msdb.dbo.restorehistory rh ON bs.database_name = rh.destination_database_name
-                                WHERE rh.destination_database_name IS NULL
-								ORDER BY bs.backup_start_date ASC;';
-						END;
+										'Backup' AS FindingsGroup ,
+										'MSDB Backup History Not Purged' AS Finding ,
+										'https://www.brentozar.com/go/history' AS URL ,
+										( 'Database backup history retained back to '
+										  + CAST(@CrossDBDate AS VARCHAR(20)) ) AS Details;
 						END;
 					END;
 
@@ -1835,7 +1828,10 @@ BEGIN
 						SET @CrossDBDate = NULL;
 						IF CONVERT(INT, SERVERPROPERTY('EngineEdition')) <> 5 /* not Azure SQL DB */
 						BEGIN
-						EXEC sys.sp_executesql N'SELECT @r = (SELECT TOP 1 backup_start_date FROM msdb.dbo.backupset ORDER BY backup_start_date);',
+						EXEC sys.sp_executesql N'SELECT @r = (SELECT MIN(bs.backup_start_date)
+							FROM msdb.dbo.backupset bs
+							WHERE NOT EXISTS (SELECT 1 FROM msdb.dbo.restorehistory rh
+							                  WHERE rh.destination_database_name = bs.database_name));',
 						    N'@r DATETIME OUTPUT', @r = @CrossDBDate OUTPUT;
 						END;
 
@@ -1844,11 +1840,6 @@ BEGIN
 						BEGIN
 							
 							IF @Debug IN (1, 2) RAISERROR('Running CheckId [%d].', 0, 1, 186) WITH NOWAIT;
-							/* Cross-database read: Azure SQL DB rejects these names at compile time, so this runs dynamically. #4040 */
-							IF CONVERT(INT, SERVERPROPERTY('EngineEdition')) <> 5 /* not Azure SQL DB */
-							BEGIN
-							EXEC sys.sp_executesql N'
-							
 							INSERT  INTO #BlitzResults
 									( CheckID ,
 									  DatabaseName ,
@@ -1858,18 +1849,15 @@ BEGIN
 									  URL ,
 									  Details
 									)
-									SELECT TOP 1
+									SELECT
 											186 AS CheckID ,
-											''msdb'' ,
+											'msdb' ,
 											200 AS Priority ,
-											''Backup'' AS FindingsGroup ,
-											''MSDB Backup History Purged Too Frequently'' AS Finding ,
-											''https://www.brentozar.com/go/history'' AS URL ,
-											( ''Database backup history only retained back to ''
-											  + CAST(bs.backup_start_date AS VARCHAR(20)) ) AS Details
-									FROM    msdb.dbo.backupset bs
-									ORDER BY backup_start_date ASC;';
-							END;
+											'Backup' AS FindingsGroup ,
+											'MSDB Backup History Purged Too Frequently' AS Finding ,
+											'https://www.brentozar.com/go/history' AS URL ,
+											( 'Database backup history only retained back to '
+											  + CAST(@CrossDBDate AS VARCHAR(20)) ) AS Details;
 						END;
 					END;
 				/* Cross-database read: Azure SQL DB rejects these names at compile time, so this runs dynamically. #4040 */
