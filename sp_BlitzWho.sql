@@ -700,8 +700,8 @@ SELECT @StringToExecute = N' CASE WHEN YEAR(s.last_request_start_time) = 1900 TH
 				   
 				   ) AS live_query_plan ,
 					STUFF((SELECT DISTINCT N'', '' + Node.Data.value(''(@Column)[1]'', ''NVARCHAR(4000)'') + N'' {'' + Node.Data.value(''(@ParameterDataType)[1]'', ''NVARCHAR(4000)'') + N''}: '' + Node.Data.value(''(@ParameterCompiledValue)[1]'', ''NVARCHAR(4000)'')
-						FROM derp.query_plan.nodes(''/*:ShowPlanXML/*:BatchSequence/*:Batch/*:Statements/*:StmtSimple/*:QueryPlan/*:ParameterList/*:ColumnReference'') AS Node(Data)
-						FOR XML PATH('''')), 1,2,'''')
+						FROM derp.query_plan.nodes(''//*:ParameterList/*:ColumnReference'') AS Node(Data)
+						FOR XML PATH(''''), TYPE).value(''.'', ''NVARCHAR(MAX)''), 1,2,'''')
 						AS Cached_Parameter_Info,
 						'
 	IF @ShowActualParameters = 1
@@ -772,7 +772,7 @@ SELECT @StringToExecute = N' CASE WHEN YEAR(s.last_request_start_time) = 1900 TH
 		        CASE 
 	        WHEN s.transaction_isolation_level = 0 THEN ''Unspecified''
 	        WHEN s.transaction_isolation_level = 1 THEN ''Read Uncommitted''
-			WHEN s.transaction_isolation_level = 2 AND EXISTS (SELECT 1 FROM sys.databases WHERE name = DB_NAME(r.database_id) AND is_read_committed_snapshot_on = 1) THEN ''Read Committed Snapshot Isolation''
+			WHEN s.transaction_isolation_level = 2 AND EXISTS (SELECT 1 FROM sys.databases WHERE database_id = COALESCE(r.database_id, s.database_id) AND is_read_committed_snapshot_on = 1) THEN ''Read Committed Snapshot Isolation''
 			WHEN s.transaction_isolation_level = 2 THEN ''Read Committed''
 	        WHEN s.transaction_isolation_level = 3 THEN ''Repeatable Read''
 	        WHEN s.transaction_isolation_level = 4 THEN ''Serializable''
@@ -805,7 +805,7 @@ SELECT @StringToExecute = N' CASE WHEN YEAR(s.last_request_start_time) = 1900 TH
         qmg.requested_memory_kb ,
         qmg.granted_memory_kb AS grant_memory_kb,
         CASE WHEN qmg.grant_time IS NULL THEN ''N/A''
-        WHEN qmg.requested_memory_kb < qmg.granted_memory_kb
+        WHEN qmg.granted_memory_kb < qmg.requested_memory_kb
 	        THEN ''Query Granted Less Than Query Requested''
 	        ELSE ''Memory Request Granted''
         END AS is_request_granted ,
@@ -906,9 +906,9 @@ SELECT @StringToExecute = N' CASE WHEN YEAR(s.last_request_start_time) = 1900 TH
 
 		OUTER APPLY (
 			SELECT TOP 1 Query_Plan,
-			STUFF((SELECT DISTINCT N'', '' + Node.Data.value(''(@Column)[1]'', ''NVARCHAR(4000)'') + N'' {'' + Node.Data.value(''(@ParameterDataType)[1]'', ''NVARCHAR(4000)'') + N''}: '' + Node.Data.value(''(@ParameterCompiledValue)[1]'', ''NVARCHAR(4000)'') + N'' (Actual: '' + Node.Data.value(''(@ParameterRuntimeValue)[1]'', ''NVARCHAR(4000)'') + N'')''
-					FROM q.Query_Plan.nodes(''/*:ShowPlanXML/*:BatchSequence/*:Batch/*:Statements/*:StmtSimple/*:QueryPlan/*:ParameterList/*:ColumnReference'') AS Node(Data)
-					FOR XML PATH('''')), 1,2,'''')
+			STUFF((SELECT DISTINCT N'', '' + Node.Data.value(''(@Column)[1]'', ''NVARCHAR(4000)'') + N'' {'' + Node.Data.value(''(@ParameterDataType)[1]'', ''NVARCHAR(4000)'') + N''}: '' + ISNULL(Node.Data.value(''(@ParameterCompiledValue)[1]'', ''NVARCHAR(4000)''), N''not sniffed'') + ISNULL(N'' (Actual: '' + Node.Data.value(''(@ParameterRuntimeValue)[1]'', ''NVARCHAR(4000)'') + N'')'', N'''')
+					FROM q.Query_Plan.nodes(''//*:ParameterList/*:ColumnReference'') AS Node(Data)
+					FOR XML PATH(''''), TYPE).value(''.'', ''NVARCHAR(MAX)''), 1,2,'''')
 					AS Live_Parameter_Info
 			FROM @LiveQueryPlans q
 			WHERE (s.session_id = q.Session_Id)
@@ -939,7 +939,7 @@ IF (@MinElapsedSeconds + @MinCPUTime + @MinLogicalReads + @MinPhysicalReads + @M
 	IF @MinLogicalReads > 0
 		SET @StringToExecute += N' OR COALESCE(r.logical_reads, s.logical_reads,0) >= ' + CAST(@MinLogicalReads AS NVARCHAR(20));
 	IF @MinPhysicalReads > 0
-		SET @StringToExecute += N' OR COALESCE(s.reads,0) >= ' + CAST(@MinPhysicalReads AS NVARCHAR(20));
+		SET @StringToExecute += N' OR COALESCE(r.reads, s.reads,0) >= ' + CAST(@MinPhysicalReads AS NVARCHAR(20));
 	IF @MinWrites > 0
 		SET @StringToExecute += N' OR COALESCE(r.writes, s.writes,0) >= ' + CAST(@MinWrites AS NVARCHAR(20));
 	IF @MinTempdbMB > 0
@@ -1019,7 +1019,7 @@ IF @OutputDatabaseName IS NOT NULL AND @OutputSchemaName IS NOT NULL AND @Output
 	,[query_plan]
 	,[live_query_plan]
 	,[cached_parameter_info]'
-	+ CASE WHEN @ShowActualParameters = 1 THEN N',[Live_Parameter_Info]' ELSE N'' END + N'
+	+ CASE WHEN @ShowActualParameters = 1 THEN N',[live_parameter_info]' ELSE N'' END + N'
 	,[query_cost]
 	,[status]
 	,[wait_info]
