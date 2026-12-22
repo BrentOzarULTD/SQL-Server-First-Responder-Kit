@@ -1962,6 +1962,50 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
         SET @d = CONVERT(varchar(40), GETDATE(), 109);
         RAISERROR('Finished at %s', 0, 1, @d) WITH NOWAIT;
 
+        /*Parse transaction ID locks (optimized locking)*/
+        SET @d = CONVERT(varchar(40), GETDATE(), 109);
+        RAISERROR('Parse XACT locks %s', 0, 1, @d) WITH NOWAIT;
+
+        INSERT
+            #deadlock_owner_waiter WITH(TABLOCKX)
+        SELECT DISTINCT
+            ca.event_date,
+            ca.database_id,
+            database_name =
+                ISNULL
+                (
+                    DB_NAME(ca.database_id),
+                    N'UNKNOWN'
+                ),
+            ca.object_name,
+            ca.lock_mode,
+            ca.index_name,
+            ca.associatedObjectId,
+            waiter_id = w.l.value('@id', 'nvarchar(256)'),
+            waiter_mode = w.l.value('@mode', 'nvarchar(256)'),
+            owner_id = o.l.value('@id', 'nvarchar(256)'),
+            owner_mode = o.l.value('@mode', 'nvarchar(256)'),
+            lock_type = N'XACT'
+        FROM
+        (
+            SELECT
+                dr.event_date,
+                database_id = ca.dr.value('@dbid', 'bigint'),
+                object_name = ca.dr.value('(UnderlyingResource/*/@objectname)[1]', 'nvarchar(1024)'),
+                lock_mode = ca.dr.value('@mode', 'nvarchar(256)'),
+                index_name = ca.dr.value('(UnderlyingResource/*/@indexname)[1]', 'nvarchar(256)'),
+                associatedObjectId = ca.dr.value('(UnderlyingResource/*/@hobtid)[1]', 'bigint'),
+                dr = ca.dr.query('.')
+            FROM #deadlock_resource AS dr
+            CROSS APPLY dr.resource_xml.nodes('//resource-list/xactlock') AS ca(dr)
+        ) AS ca
+        CROSS APPLY ca.dr.nodes('//waiter-list/waiter') AS w(l)
+        CROSS APPLY ca.dr.nodes('//owner-list/owner') AS o(l)
+        OPTION(RECOMPILE);
+
+        SET @d = CONVERT(varchar(40), GETDATE(), 109);
+        RAISERROR('Finished at %s', 0, 1, @d) WITH NOWAIT;
+
         SET @d = CONVERT(varchar(40), GETDATE(), 109);
         RAISERROR('Fixing heaps in #deadlock_owner_waiter %s', 0, 1, @d) WITH NOWAIT;
 
@@ -2430,6 +2474,7 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
                     N'IS'
                 )
         )
+        AND dow.lock_type <> N'XACT' /*writers wait for S locks on transaction IDs*/
         AND (dow.database_id = @DatabaseId OR @DatabaseName IS NULL)
         AND (dow.event_date >= @StartDate OR @StartDate IS NULL)
         AND (dow.event_date < @EndDate OR @EndDate IS NULL)
