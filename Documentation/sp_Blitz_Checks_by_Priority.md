@@ -148,6 +148,7 @@ If you want to add a new one, start at 279.
 | 170 | Reliability | Remote Admin Connections Disabled | https://www.BrentOzar.com/go/dac | 100 |
 | 200 | Backup | MSDB Backup History Not Purged | https://www.BrentOzar.com/go/history | 3 |
 | 200 | Backup | MSDB Backup History Purged Too Frequently | https://www.BrentOzar.com/go/history | 186 |
+| 200 | Corruption | Database Corruption Repaired Recently | https://www.BrentOzar.com/go/repair | 90 |
 | 200 | Informational | @@Servername not set | https://www.BrentOzar.com/go/servername | 70 |
 | 200 | Informational | Agent Jobs Starting Simultaneously | https://www.BrentOzar.com/go/busyagent | 123 |
 | 200 | Informational | Backup Compression Default Off | https://www.BrentOzar.com/go/backup | 116 |
