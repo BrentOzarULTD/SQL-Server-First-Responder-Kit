@@ -4010,6 +4010,8 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
                         WHEN d.inputbuf
                              LIKE @inputbuf_bom + N'Proc |[Database Id = %' ESCAPE N'|'
                         THEN
+                        COALESCE
+                        (
                         OBJECT_SCHEMA_NAME
                         (
                                 SUBSTRING
@@ -4042,6 +4044,8 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
                                  CHARINDEX(N'Database Id = ', d.inputbuf) + 14,
                                  CHARINDEX(N'Object Id', d.inputbuf) - (CHARINDEX(N'Database Id = ', d.inputbuf) + 14)
                              )
+                        ),
+                        d.inputbuf /*the module was dropped, or isn't visible*/
                         )
                         ELSE d.inputbuf
                     END COLLATE Latin1_General_BIN2,
