@@ -11136,7 +11136,7 @@ IF NOT EXISTS ( SELECT  1
 															     FROM Results r
 															     LEFT OUTER JOIN Results rPrior ON r.rownum = rPrior.rownum + 1
 															     LEFT OUTER JOIN Results rNext ON r.rownum = rNext.rownum - 1
-															   ORDER BY r.rownum FOR XML PATH(N''), ROOT('Markdown'), TYPE).value('/Markdown[1]','VARCHAR(MAX)'), 1, 2, '')
+															   ORDER BY r.rownum FOR XML PATH(N''), ROOT('Markdown'), TYPE).value('/Markdown[1]','NVARCHAR(MAX)'), 1, 2, '')
                                            + '<style>p { margin: 0 0 0.5em }</style>');
 						END;
                     ELSE IF @OutputType = 'XML'
