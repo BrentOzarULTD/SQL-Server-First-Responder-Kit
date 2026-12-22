@@ -5048,9 +5048,7 @@ BEGIN
                            FROM        #IndexPartitionSanity
                            GROUP BY  [object_id],
 								     [database_id],
-								     [schema_name]
-                           HAVING    SUM(forwarded_fetch_count) > 0
-                                    OR SUM(leaf_delete_count) > 0)
+								     [schema_name])
                 INSERT    #BlitzIndexResults ( check_id, index_sanity_id, Priority, findings_group, finding, [database_name], URL, details, index_definition,
                                                secret_columns, index_usage_summary, index_size_summary )
                         SELECT  44 AS check_id, 
@@ -5073,7 +5071,12 @@ BEGIN
                         WHERE    i.index_id = 0 
                                 AND (i.total_reads > 0 OR i.user_updates > 0)
 								AND sz.total_reserved_MB > 10240
-                                AND h.[object_id] IS NULL /*don't duplicate the prior check.*/
+                                AND CASE /*don't duplicate check_id 43 (forwarded fetches) or 49 (deletes, Mode 4 only), but only when they actually list this heap*/
+                                        WHEN h.forwarded_fetch_count / @DaysUptime > 1000
+                                             AND sz.total_reserved_MB >= CASE WHEN (@GetAllDatabases = 1 OR @Mode = 0) THEN @ThresholdMB ELSE sz.total_reserved_MB END THEN 1
+                                        WHEN @Mode = 4 AND h.leaf_delete_count > 0 AND h.forwarded_fetch_count < 1000 * @DaysUptime
+                                             AND sz.total_reserved_MB >= CASE WHEN @GetAllDatabases = 1 THEN @ThresholdMB ELSE sz.total_reserved_MB END THEN 1
+                                        ELSE 0 END = 0
                 OPTION    ( RECOMPILE );
 
             RAISERROR(N'check_id 45: Medium Heaps with reads or writes.', 0,1) WITH NOWAIT;
@@ -5086,9 +5089,7 @@ BEGIN
                            FROM        #IndexPartitionSanity
                            GROUP BY  [object_id],
 								     [database_id],
-								     [schema_name]
-                           HAVING    SUM(forwarded_fetch_count) > 0
-                                    OR SUM(leaf_delete_count) > 0)
+								     [schema_name])
                 INSERT    #BlitzIndexResults ( check_id, index_sanity_id, Priority, findings_group, finding, [database_name], URL, details, index_definition,
                                                secret_columns, index_usage_summary, index_size_summary )
                         SELECT  45 AS check_id, 
@@ -5112,7 +5113,12 @@ BEGIN
                                 AND 
                                     (i.total_reads > 0 OR i.user_updates > 0)
 								AND sz.total_reserved_MB >= 1024 AND sz.total_reserved_MB <= 10240
-                                AND h.[object_id] IS NULL /*don't duplicate the prior check.*/
+                                AND CASE /*don't duplicate check_id 43 (forwarded fetches) or 49 (deletes, Mode 4 only), but only when they actually list this heap*/
+                                        WHEN h.forwarded_fetch_count / @DaysUptime > 1000
+                                             AND sz.total_reserved_MB >= CASE WHEN (@GetAllDatabases = 1 OR @Mode = 0) THEN @ThresholdMB ELSE sz.total_reserved_MB END THEN 1
+                                        WHEN @Mode = 4 AND h.leaf_delete_count > 0 AND h.forwarded_fetch_count < 1000 * @DaysUptime
+                                             AND sz.total_reserved_MB >= CASE WHEN @GetAllDatabases = 1 THEN @ThresholdMB ELSE sz.total_reserved_MB END THEN 1
+                                        ELSE 0 END = 0
                 OPTION    ( RECOMPILE );
 
             RAISERROR(N'check_id 46: Small Heaps with reads or writes.', 0,1) WITH NOWAIT;
@@ -5125,9 +5131,7 @@ BEGIN
                            FROM        #IndexPartitionSanity
                            GROUP BY  [object_id],
 								     [database_id],
-								     [schema_name]
-                           HAVING    SUM(forwarded_fetch_count) > 0
-                                    OR SUM(leaf_delete_count) > 0)
+								     [schema_name])
                 INSERT    #BlitzIndexResults ( check_id, index_sanity_id, Priority, findings_group, finding, [database_name], URL, details, index_definition,
                                                secret_columns, index_usage_summary, index_size_summary )
                         SELECT  46 AS check_id, 
@@ -5151,7 +5155,12 @@ BEGIN
                                 AND 
                                     (i.total_reads > 0 OR i.user_updates > 0)
 								AND sz.total_reserved_MB >= 1 AND sz.total_reserved_MB < 1024
-                                AND h.[object_id] IS NULL /*don't duplicate the prior check.*/
+                                AND CASE /*don't duplicate check_id 43 (forwarded fetches) or 49 (deletes, Mode 4 only), but only when they actually list this heap*/
+                                        WHEN h.forwarded_fetch_count / @DaysUptime > 1000
+                                             AND sz.total_reserved_MB >= CASE WHEN (@GetAllDatabases = 1 OR @Mode = 0) THEN @ThresholdMB ELSE sz.total_reserved_MB END THEN 1
+                                        WHEN @Mode = 4 AND h.leaf_delete_count > 0 AND h.forwarded_fetch_count < 1000 * @DaysUptime
+                                             AND sz.total_reserved_MB >= CASE WHEN @GetAllDatabases = 1 THEN @ThresholdMB ELSE sz.total_reserved_MB END THEN 1
+                                        ELSE 0 END = 0
 						OPTION    ( RECOMPILE );
 
 				            RAISERROR(N'check_id 47: Heap with a Nonclustered Primary Key', 0,1) WITH NOWAIT;
