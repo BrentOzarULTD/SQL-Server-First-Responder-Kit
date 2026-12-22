@@ -195,6 +195,24 @@ SET @TableName    = COALESCE(@TableName,    PARSENAME(@ObjectName, 1)) /* 1 = Ta
 /* Handle already quoted input if it wasn't fully qualified - only if @ObjectName is null*/
 IF (@ObjectName IS NULL)
    BEGIN
+        /* With @SchemaName passed, a period may be part of the table's name (dbo + my.table).
+           A table that matches @TableName exactly wins, even if the first half looks like the schema (dbo + dbo.Sales). */
+        DECLARE @TableNameHasSchema BIT = 1,
+                @ExactDatabaseName NVARCHAR(128) = COALESCE(CASE WHEN @DatabaseName LIKE N'\[%\]' ESCAPE N'\' THEN PARSENAME(@DatabaseName, 1) ELSE @DatabaseName END, DB_NAME()),
+                @ExactSchemaName NVARCHAR(128) = CASE WHEN @SchemaName LIKE N'\[%\]' ESCAPE N'\' THEN PARSENAME(@SchemaName, 1) ELSE @SchemaName END,
+                @ExactTableSql NVARCHAR(MAX);
+        IF @SchemaName IS NOT NULL AND @TableName LIKE N'%.%' AND DB_ID(@ExactDatabaseName) IS NOT NULL
+        BEGIN
+            /* Same objects the table lookup accepts: tables and indexed views */
+            SET @ExactTableSql = N'SELECT @HasSchema = 0
+                FROM ' + QUOTENAME(@ExactDatabaseName) + N'.sys.objects AS so
+                JOIN ' + QUOTENAME(@ExactDatabaseName) + N'.sys.schemas AS sc ON so.schema_id = sc.schema_id
+                WHERE so.type IN (''U'', ''V'') AND so.name = @Name AND sc.name = @Schema
+                  AND EXISTS (SELECT 1 FROM ' + QUOTENAME(@ExactDatabaseName) + N'.sys.indexes AS si WHERE si.object_id = so.object_id);';
+            EXEC sys.sp_executesql @ExactTableSql, N'@Schema NVARCHAR(128), @Name NVARCHAR(261), @HasSchema BIT OUTPUT',
+                @Schema = @ExactSchemaName, @Name = @TableName, @HasSchema = @TableNameHasSchema OUTPUT;
+        END;
+
         SELECT @DatabaseName = CASE WHEN @DatabaseName LIKE N'\[%\]' ESCAPE N'\' THEN PARSENAME(@DatabaseName,1) ELSE @DatabaseName 
                                END,
                @SchemaName   = ISNULL(
@@ -208,7 +226,10 @@ IF (@ObjectName IS NULL)
                                      END),
                @TableName    = CASE 
                                  WHEN @TableName LIKE N'\[%\].\[%\]' ESCAPE N'\' OR @TableName LIKE N'\[%\]' ESCAPE N'\' THEN PARSENAME(@TableName,1)
-                                 WHEN LEN(@TableName)- LEN(REPLACE(@TableName,'.','')) = 1 THEN PARSENAME(@TableName,1) ELSE @TableName 
+                                 /*Only split on the period when the first half is the schema. dbo + my.table is a table named my.table.*/
+                                 WHEN LEN(@TableName)- LEN(REPLACE(@TableName,'.','')) = 1
+                                  AND @TableNameHasSchema = 1
+                                  AND (@SchemaName IS NULL OR UPPER(@SchemaName) = UPPER(PARSENAME(@TableName,2))) THEN PARSENAME(@TableName,1) ELSE @TableName 
                                 END;
 END;
 
@@ -221,22 +242,12 @@ IF (@TableName IS NOT NULL AND @AzureSQLDB = 1 AND @DatabaseName IS NULL)
 
 IF (@SchemaName IS NULL AND @TableName IS NOT NULL)
    BEGIN
-       /* If the target is in the current database 
-  and there's just one table or view with this name, then we can grab the schema from sys.objects*/
-       IF ((SELECT COUNT(1) FROM [sys].[objects] 
-               WHERE [name] = @TableName AND [type] IN ('U','V'))=1 
-              AND @TableName IS NOT NULL  AND @DatabaseName = DB_NAME())
-          BEGIN
-              SELECT @SchemaName = SCHEMA_NAME([schema_id]) 
-               FROM [sys].[objects] 
-               WHERE [name] = @TableName AND [type] IN ('U','V');
-          END;
-        /* If the target isn't in the current database, then use dynamic T-SQL*/  
-        IF (@DatabaseName <> DB_NAME()) 
+        /* If there's just one table or view with this name in the target database, use its schema.
+           Always dynamic with a database prefix. No @DatabaseName means the current database.*/
           BEGIN
                /*first make sure only one row is returned from sys.objects*/
                SET @dsql = N'SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
-                    SELECT @RowcountOUT = COUNT(1) FROM ' + QUOTENAME(@DatabaseName) + N'.[sys].[objects] 
+                    SELECT @RowcountOUT = COUNT(1) FROM ' + QUOTENAME(COALESCE(@DatabaseName, DB_NAME())) + N'.[sys].[objects] 
                     WHERE [name] = @TableName_IN AND [type] IN (''U'',''V'') OPTION  (RECOMPILE);';
                 SET @params = N'@TableName_IN NVARCHAR(128), @RowcountOUT BIGINT OUTPUT';
                 EXEC sp_executesql @dsql, @params, @TableName_IN = @TableName, @RowcountOUT = @Rowcount OUTPUT;
@@ -245,8 +256,8 @@ IF (@SchemaName IS NULL AND @TableName IS NOT NULL)
                   BEGIN
                       SET @dsql = N'SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
                       SELECT @SchemaName_OUT = s.[name] 
-                       FROM ' + QUOTENAME(@DatabaseName) + N'.[sys].[objects] o
-                       INNER JOIN ' + QUOTENAME(@DatabaseName) + N'.[sys].[schemas] s
+                       FROM ' + QUOTENAME(COALESCE(@DatabaseName, DB_NAME())) + N'.[sys].[objects] o
+                       INNER JOIN ' + QUOTENAME(COALESCE(@DatabaseName, DB_NAME())) + N'.[sys].[schemas] s
                           ON o.[schema_id] = s.[schema_id]
                        WHERE o.[name] = @TableName_IN AND o.[type] IN (''U'',''V'') OPTION  (RECOMPILE);';
                       SET @params = N'@TableName_IN NVARCHAR(128), @SchemaName_OUT NVARCHAR(128) OUTPUT';
@@ -291,7 +302,7 @@ SET @SQLServerVersionDescription =
               END
             + ISNULL(@SQLServerEditionName, N'')
     END;
-SET @FilterMB=250;
+SET @FilterMB=500;
 SELECT @ScriptVersionName = 'sp_BlitzIndex(TM) v' + @Version + ' - ' + DATENAME(MM, @VersionDate) + ' ' + RIGHT('0'+DATENAME(DD, @VersionDate),2) + ', ' + DATENAME(YY, @VersionDate);
 SET @IgnoreDatabases = REPLACE(REPLACE(LTRIM(RTRIM(@IgnoreDatabases)), CHAR(10), ''), CHAR(13), '');
 
@@ -544,10 +555,10 @@ DROP TABLE IF EXISTS #dm_db_index_operational_stats;
 				END /* First "end" is about is_spatial */,
 				[more_info] AS 
 				CASE WHEN is_in_memory_oltp = 1 
-					THEN N'EXEC dbo.sp_BlitzInMemoryOLTP @dbName=' + QUOTENAME([database_name],N'''') + 
-					N', @tableName=' + QUOTENAME([object_name],N'''') + N';'
-				ELSE N'EXEC dbo.sp_BlitzIndex @DatabaseName=' + QUOTENAME([database_name],N'''') + 
-					N', @SchemaName=' + QUOTENAME([schema_name],N'''') + N', @TableName=' + QUOTENAME([object_name],N'''') + N';'
+					THEN N'EXEC dbo.sp_BlitzInMemoryOLTP @dbName=N' + QUOTENAME([database_name],N'''') + 
+					N', @tableName=N' + QUOTENAME([object_name],N'''') + N';'
+				ELSE N'EXEC dbo.sp_BlitzIndex @DatabaseName=N' + QUOTENAME([database_name],N'''') + 
+					N', @SchemaName=N' + QUOTENAME([schema_name],N'''') + N', @TableName=N' + QUOTENAME([object_name],N'''') + N';'
 				END
 		);
         RAISERROR (N'Adding UQ index on #IndexSanity (database_id, object_id, index_id)',0,1) WITH NOWAIT;
@@ -807,8 +818,8 @@ DROP TABLE IF EXISTS #dm_db_index_operational_stats;
                     + N')'
                     + N';'
                     ,
-                [more_info] AS N'EXEC dbo.sp_BlitzIndex @DatabaseName=' + QUOTENAME([database_name],'''') + 
-                    N', @SchemaName=' + QUOTENAME([schema_name],'''') + N', @TableName=' + QUOTENAME([table_name],'''') + N';',
+                [more_info] AS N'EXEC dbo.sp_BlitzIndex @DatabaseName=N' + QUOTENAME([database_name],'''') + 
+                    N', @SchemaName=N' + QUOTENAME([schema_name],'''') + N', @TableName=N' + QUOTENAME([table_name],'''') + N';',
 				[sample_query_plan] XML NULL
             );
 
@@ -1004,9 +1015,9 @@ DROP TABLE IF EXISTS #dm_db_index_operational_stats;
               N'.sys.index_resumable_operations WHERE [object_id] = ' +
               CONVERT(NVARCHAR(100), [object_id]) +
               N'; Old index: ' +
-              N'EXEC dbo.sp_BlitzIndex @DatabaseName=' + QUOTENAME([database_name],N'''') + 
-			  N', @SchemaName=' + QUOTENAME([schema_name],N'''') +
-              N', @TableName=' + QUOTENAME([table_name],N'''') + N';'
+              N'EXEC dbo.sp_BlitzIndex @DatabaseName=N' + QUOTENAME([database_name],N'''') + 
+			  N', @SchemaName=N' + QUOTENAME([schema_name],N'''') +
+              N', @TableName=N' + QUOTENAME([table_name],N'''') + N';'
         );
 
         /* Holds columnstore indexes on SQL Server 2022+ / Azure SQL DB whose
@@ -1020,6 +1031,13 @@ DROP TABLE IF EXISTS #dm_db_index_operational_stats;
             [object_id] INT NOT NULL,
             index_id INT NOT NULL,
             eligible_columns NVARCHAR(MAX) NULL
+        );
+
+        /* @Filter = 2: the objects that are big enough to report */
+        CREATE TABLE #FilterObjects
+        (
+            database_id INT NOT NULL,
+            [object_id] INT NOT NULL
         );
 
         CREATE TABLE #Ignore_Databases
@@ -1296,8 +1314,9 @@ IF @GetAllDatabases = 1
 				          0, 
 		                  N'Skipped non-readable AG secondary databases.',
                           N'You are running this on an AG secondary, and some of your databases are configured as non-readable when this is a secondary node.',
-				          N'To analyze those databases, run sp_BlitzIndex on the primary, or on a readable secondary.',
-                          'http://FirstResponderKit.org', '', '', '', ''
+				          N'',
+                          'http://FirstResponderKit.org',
+				          N'To analyze those databases, run sp_BlitzIndex on the primary, or on a readable secondary.', '', '', ''
                         );        
                 END;
             END;
@@ -1627,8 +1646,8 @@ BEGIN TRY
                     JOIN    ' + QUOTENAME(@DatabaseName) + N'.sys.schemas AS sc on 
                         so.schema_id=sc.schema_id
                     where so.type in (''U'', ''V'')
-                    and so.name=' + QUOTENAME(@TableName,'''')+ N'
-                    and sc.name=' + QUOTENAME(@SchemaName,'''')+ N'
+                    and so.name=N' + QUOTENAME(@TableName,'''')+ N'
+                    and sc.name=N' + QUOTENAME(@SchemaName,'''')+ N'
                     /*Has a row in sys.indexes. This lets us get indexed views.*/
                     and exists (
                         SELECT si.name
@@ -1744,8 +1763,19 @@ BEGIN TRY
 				@ErrorSeverity = 0, @ErrorState = ERROR_STATE();
 			RAISERROR (@msg,@ErrorSeverity, @ErrorState )WITH NOWAIT;
 
-			WHILE @@trancount > 0 
-				ROLLBACK;
+			/* This proc opens no transaction, so any open one is the caller's: never roll it back.
+			   If the error doomed it, we can't write anything else, so hand the error to the caller. */
+			IF XACT_STATE() = -1
+				THROW;
+
+			/* Checking lots of databases? Report this one as skipped, and move on to the next. */
+			IF @GetAllDatabases = 1
+			BEGIN
+				INSERT    #BlitzIndexResults ( Priority, check_id, findings_group, finding, database_name, URL, details, index_definition,
+				                                index_usage_summary, index_size_summary )
+				VALUES  ( 1, 0, 'Database Skipped', @DatabaseName, @DatabaseName, 'http://FirstResponderKit.org', @msg, '', '', '' );
+				GOTO SkipDatabase;
+			END;
 
 			RETURN;
 		END CATCH;
@@ -1834,7 +1864,7 @@ BEGIN TRY
                         CASE when si.type = 6 THEN 1 ELSE 0 END AS is_NC_columnstore,
                         CASE when si.type = 5 then 1 else 0 end as is_CX_columnstore,
                         CASE when si.type = 9 then 1 else 0 end as is_json,
-                        CASE when si.data_space_id = 0 then 1 else 0 end as is_in_memory_oltp,
+                        CASE when si.data_space_id = 0 AND si.is_hypothetical = 0 then 1 else 0 end as is_in_memory_oltp,
                         si.is_disabled,
                         si.is_hypothetical, 
                         si.is_padded, 
@@ -1868,11 +1898,11 @@ BEGIN TRY
                                                                        AND us.database_id = ' + CAST(@DatabaseID AS NVARCHAR(10)) + N'
                 WHERE    si.[type] IN ( 0, 1, 2, 3, 4, 5, 6, 9 ) 
                 /* Heaps, clustered, nonclustered, XML, spatial, Cluster Columnstore, NC Columnstore, JSON */ ' +
-                CASE WHEN @TableName IS NOT NULL THEN N' and so.name=' + QUOTENAME(@TableName,N'''') + N' ' ELSE N'' END +
+                CASE WHEN @TableName IS NOT NULL THEN N' and so.name=N' + QUOTENAME(@TableName,N'''') + N' ' ELSE N'' END +
                 CASE WHEN ( @IncludeInactiveIndexes = 0
                             AND @Mode IN (0, 4)
                             AND @TableName IS NULL )
-                     THEN N'AND ( us.user_seeks + us.user_scans + us.user_lookups + us.user_updates > 0 OR si.type = 9 )'
+                     THEN N'AND ( us.user_seeks + us.user_scans + us.user_lookups + us.user_updates > 0 OR si.type IN (3, 4, 9) OR si.is_hypothetical = 1 OR si.is_disabled = 1 )'
                      ELSE N''
                 END
         + N'OPTION    ( RECOMPILE );
@@ -2027,7 +2057,6 @@ BEGIN TRY
 			                             AND ps.index_id < 2 ) le
                     WHERE 1=1 
                     ' + CASE WHEN @ObjectID IS NOT NULL THEN N'AND so.object_id=' + CAST(@ObjectID AS NVARCHAR(30)) + N' ' ELSE N' ' END + N'
-                    ' + CASE WHEN @Filter = 2 THEN N'AND ps.reserved_page_count * 8./1024. > ' + CAST(@FilterMB AS NVARCHAR(5)) + N' ' ELSE N' ' END + N'
             GROUP BY ps.object_id, 
 								s.name,
                                 ps.index_id, 
@@ -2321,6 +2350,26 @@ BEGIN TRY
 			EXEC sp_executesql @dsql;
 		END;
 
+		/* @Filter = 2: only keep objects at or above @FilterMB, counting all of their partitions and indexes.
+		   Summed from unrounded page counts, and collected even when @SkipPartitions skips the partition details. */
+		IF @Filter = 2
+		BEGIN
+			SET @dsql = N'SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
+				SELECT @i_DatabaseID, COALESCE(NULLIF(it.parent_id, 0), ps.[object_id])
+				FROM ' + QUOTENAME(@DatabaseName) + N'.sys.dm_db_partition_stats AS ps
+				LEFT JOIN ' + QUOTENAME(@DatabaseName) + N'.sys.internal_tables AS it ON it.[object_id] = ps.[object_id]
+				GROUP BY COALESCE(NULLIF(it.parent_id, 0), ps.[object_id])
+				HAVING SUM(ps.reserved_page_count) >= @i_FilterMB * 128 /* 128 pages per MB */
+				OPTION (RECOMPILE);';
+			INSERT #FilterObjects (database_id, [object_id])
+			EXEC sp_executesql @dsql, N'@i_DatabaseID INT, @i_FilterMB INT', @i_DatabaseID = @DatabaseID, @i_FilterMB = @FilterMB;
+
+			DELETE ips
+			FROM #IndexPartitionSanity ips
+			WHERE NOT EXISTS (SELECT 1 FROM #FilterObjects f
+								WHERE f.database_id = ips.database_id AND f.[object_id] = ips.[object_id]);
+		END;
+
 		IF @Mode NOT IN(1, 2)
 		BEGIN
         RAISERROR (N'Inserting data into #MissingIndexes',0,1) WITH NOWAIT;
@@ -2379,45 +2428,45 @@ WITH
                 CROSS APPLY
                 (
                     SELECT    
-                        LTRIM(RTRIM(v.value(''(./text())[1]'', ''varchar(max)''))) AS ColumnName, 
+                        LTRIM(RTRIM(v.value(''(./text())[1]'', ''nvarchar(max)''))) AS ColumnName, 
                         ''Equality'' AS IndexColumnType
                     FROM 
                     (
                         VALUES 
-                            (CONVERT(XML, N''<x>'' + REPLACE((SELECT CAST(id_inner.equality_columns AS nvarchar(max)) FOR XML PATH('''')), N'','', N''</x><x>'') + N''</x>''))
+                            (CONVERT(XML, N''<x>'' + REPLACE((SELECT CAST(id_inner.equality_columns AS nvarchar(max)) FOR XML PATH('''')), N''], ['', N'']</x><x>['') + N''</x>''))
                     ) x (n)
                     CROSS APPLY n.nodes(''x'') node(v)
                 UNION ALL
                     SELECT    
-                        LTRIM(RTRIM(v.value(N''(./text())[1]'', ''varchar(max)''))) AS ColumnName, 
+                        LTRIM(RTRIM(v.value(N''(./text())[1]'', ''nvarchar(max)''))) AS ColumnName, 
                         ''Inequality'' AS IndexColumnType
                     FROM
                     (
                         VALUES 
-                            (CONVERT(XML, N''<x>'' + REPLACE((SELECT CAST(id_inner.inequality_columns AS nvarchar(max)) FOR XML PATH('''')), N'','', N''</x><x>'') + N''</x>''))
+                            (CONVERT(XML, N''<x>'' + REPLACE((SELECT CAST(id_inner.inequality_columns AS nvarchar(max)) FOR XML PATH('''')), N''], ['', N'']</x><x>['') + N''</x>''))
                     ) x (n)
                     CROSS APPLY n.nodes(''x'') node(v)
                 UNION ALL
                     SELECT    
-                        LTRIM(RTRIM(v.value(''(./text())[1]'', ''varchar(max)''))) AS ColumnName, 
+                        LTRIM(RTRIM(v.value(''(./text())[1]'', ''nvarchar(max)''))) AS ColumnName, 
                         ''Included'' AS IndexColumnType
                     FROM    
                     (
-                        VALUES (CONVERT(XML, N''<x>'' + REPLACE((SELECT CAST(id_inner.included_columns AS nvarchar(max)) FOR XML PATH('''')), N'','', N''</x><x>'') + N''</x>''))
+                        VALUES (CONVERT(XML, N''<x>'' + REPLACE((SELECT CAST(id_inner.included_columns AS nvarchar(max)) FOR XML PATH('''')), N''], ['', N'']</x><x>['') + N''</x>''))
                     ) x (n)
                     CROSS APPLY n.nodes(''x'') node(v)
                 ) AS cn_inner        
                 JOIN ' + QUOTENAME(@DatabaseName) + N'.sys.columns AS co 
                   ON   co.object_id = id_inner.object_id 
-                  AND ''['' + co.name + '']'' = cn_inner.ColumnName
+                  AND QUOTENAME(co.name) = cn_inner.ColumnName
                 JOIN ' + QUOTENAME(@DatabaseName) + N'.sys.types AS ty 
                   ON ty.user_type_id = co.user_type_id 
                 WHERE id_inner.index_handle = id.index_handle
                 AND   id_inner.object_id = id.object_id
 				AND   id_inner.database_id = DB_ID(@i_DatabaseName)
                 AND   cn_inner.IndexColumnType = cn.IndexColumnType
-                FOR XML PATH('''')
-                ),
+                FOR XML PATH(''''), TYPE
+                ).value(''.'', ''nvarchar(max)''),
                 1,
                 1,
                 ''''
@@ -2426,29 +2475,29 @@ WITH
            CROSS APPLY
            (
                SELECT    
-                   LTRIM(RTRIM(v.value(''(./text())[1]'', ''varchar(max)''))) AS ColumnName, 
+                   LTRIM(RTRIM(v.value(''(./text())[1]'', ''nvarchar(max)''))) AS ColumnName, 
                    ''Equality'' AS IndexColumnType
                FROM
                (
-                   VALUES (CONVERT(XML, N''<x>'' + REPLACE((SELECT CAST(id.equality_columns AS nvarchar(max)) FOR XML PATH('''')), N'','', N''</x><x>'') + N''</x>''))
+                   VALUES (CONVERT(XML, N''<x>'' + REPLACE((SELECT CAST(id.equality_columns AS nvarchar(max)) FOR XML PATH('''')), N''], ['', N'']</x><x>['') + N''</x>''))
                ) x (n)
                CROSS APPLY n.nodes(''x'') node(v)
                UNION ALL
                SELECT    
-                   LTRIM(RTRIM(v.value(''(./text())[1]'', ''varchar(max)''))) AS ColumnName, 
+                   LTRIM(RTRIM(v.value(''(./text())[1]'', ''nvarchar(max)''))) AS ColumnName, 
                    ''Inequality'' AS IndexColumnType
                FROM
                (
-                   VALUES (CONVERT(XML, N''<x>'' + REPLACE((SELECT CAST(id.inequality_columns AS nvarchar(max)) FOR XML PATH('''')), N'','', N''</x><x>'') + N''</x>''))
+                   VALUES (CONVERT(XML, N''<x>'' + REPLACE((SELECT CAST(id.inequality_columns AS nvarchar(max)) FOR XML PATH('''')), N''], ['', N'']</x><x>['') + N''</x>''))
                ) x (n)
                CROSS APPLY n.nodes(''x'') node(v)
                UNION ALL
                SELECT
-                   LTRIM(RTRIM(v.value(''(./text())[1]'', ''varchar(max)''))) AS ColumnName, 
+                   LTRIM(RTRIM(v.value(''(./text())[1]'', ''nvarchar(max)''))) AS ColumnName, 
                    ''Included'' AS IndexColumnType
                FROM
                (
-                   VALUES (CONVERT(XML, N''<x>'' + REPLACE((SELECT CAST(id.included_columns AS nvarchar(max)) FOR XML PATH('''')), N'','', N''</x><x>'') + N''</x>''))
+                   VALUES (CONVERT(XML, N''<x>'' + REPLACE((SELECT CAST(id.included_columns AS nvarchar(max)) FOR XML PATH('''')), N''], ['', N'']</x><x>['') + N''</x>''))
                ) x (n)
                CROSS APPLY n.nodes(''x'') node(v)
            )AS cn
@@ -2595,6 +2644,13 @@ OPTION (RECOMPILE);';
                                     inequality_columns, included_columns, equality_columns_with_data_type, inequality_columns_with_data_type, 
                                     included_columns_with_data_type, sample_query_plan)
         EXEC sp_executesql @dsql, @params = N'@i_DatabaseName NVARCHAR(128)', @i_DatabaseName = @DatabaseName;
+
+		/* Drop requests on objects under @FilterMB too, before the top 20 are ranked */
+		IF @Filter = 2
+			DELETE mi
+			FROM #MissingIndexes mi
+			WHERE NOT EXISTS (SELECT 1 FROM #FilterObjects f
+								WHERE f.database_id = mi.database_id AND f.[object_id] = mi.[object_id]);
 		END;
 
         SET @dsql = N'
@@ -2930,7 +2986,7 @@ OPTION (RECOMPILE);';
 			EXEC ('DBCC TRACESTATUS(-1) WITH NO_INFOMSGS');			
 
 			RAISERROR (N'Gathering Temporal Table Info',0,1) WITH NOWAIT;
-			SET @dsql=N'SELECT ' + QUOTENAME(@DatabaseName,'''') + N' AS database_name,
+			SET @dsql=N'SELECT N' + QUOTENAME(@DatabaseName,'''') + N' AS database_name,
 								   DB_ID(@i_DatabaseName) AS [database_id], 
 								   s.name AS schema_name,
 								   t.name AS table_name, 
@@ -3126,6 +3182,8 @@ OPTION (RECOMPILE);';
       AND seg.row_count > 0
       AND seg.min_deep_data IS NULL
       AND seg.max_deep_data IS NULL
+      /* A segment where every row is NULL never gets deep data, even after a rebuild. */
+      AND NOT (seg.has_nulls = 1 AND seg.min_data_id = seg.null_value AND seg.max_data_id = seg.null_value)
       AND (
               (t.name IN (N''char'', N''varchar'', N''nchar'', N''nvarchar'', N''binary'', N''varbinary'') AND c.max_length <> -1)
            OR  t.name = N''uniqueidentifier''
@@ -3174,14 +3232,15 @@ BEGIN CATCH
         END;
 
         SELECT  @msg = @DatabaseName + N' database failed to process. ' + ERROR_MESSAGE(), @ErrorSeverity = ERROR_SEVERITY(), @ErrorState = ERROR_STATE();
+        /* Leave the caller's transaction alone, and pass along errors that doomed it */
+        IF XACT_STATE() = -1
+            THROW;
+
         RAISERROR (@msg,@ErrorSeverity, @ErrorState )WITH NOWAIT;
-        
-        
-        WHILE @@trancount > 0 
-            ROLLBACK;
 
         RETURN;
 END CATCH;
+ SkipDatabase:
  FETCH NEXT FROM c1 INTO @DatabaseName;
 END;
 DEALLOCATE c1;
@@ -3517,18 +3576,18 @@ SELECT
             CASE WHEN is_primary_key=1 THEN
                 N'ALTER TABLE ' + QUOTENAME([database_name]) + N'.' + QUOTENAME([schema_name]) +
                     N'.' + QUOTENAME([object_name]) + 
-                    N' ADD CONSTRAINT [' +
-                    index_name + 
-                    N'] PRIMARY KEY ' + 
+                    N' ADD CONSTRAINT ' +
+                    QUOTENAME(index_name) + 
+                    N' PRIMARY KEY ' + 
                     CASE WHEN index_id=1 THEN N'CLUSTERED (' ELSE N'(' END +
                     key_column_names_with_sort_order_no_types + N' )' 
 				WHEN is_unique_constraint = 1 AND is_primary_key = 0
 				THEN
 			   N'ALTER TABLE ' + QUOTENAME([database_name]) + N'.' + QUOTENAME([schema_name]) +
                     N'.' + QUOTENAME([object_name]) + 
-                    N' ADD CONSTRAINT [' +
-                    index_name + 
-                    N'] UNIQUE ' + 
+                    N' ADD CONSTRAINT ' +
+                    QUOTENAME(index_name) + 
+                    N' UNIQUE ' + 
                     CASE WHEN index_id=1 THEN N'CLUSTERED (' ELSE N'(' END +
                     key_column_names_with_sort_order_no_types + N' )' 
 				WHEN is_CX_columnstore= 1 THEN
@@ -3539,8 +3598,8 @@ SELECT
                 CASE WHEN index_id=1 THEN N'CLUSTERED ' ELSE N'' END +
                 CASE WHEN is_NC_columnstore=1 THEN N'NONCLUSTERED COLUMNSTORE ' 
                 ELSE N'' END +
-                N'INDEX ['
-                        + index_name + N'] ON ' + 
+                N'INDEX '
+                        + QUOTENAME(index_name) + N' ON ' + 
                     QUOTENAME([database_name]) + N'.' + 
                     QUOTENAME([schema_name]) + N'.' + QUOTENAME([object_name]) + 
                         CASE WHEN is_NC_columnstore=1 THEN 
@@ -3707,13 +3766,13 @@ BEGIN
 			CONVERT(VARCHAR(10), (sz.page_io_latch_wait_in_ms / 1000) / 86400) + ':' + CONVERT(VARCHAR(20), DATEADD(s, (sz.page_io_latch_wait_in_ms / 1000), 0), 108) AS page_io_latch_wait_time,
             ct.create_tsql,
             CASE 
-                WHEN s.is_primary_key = 1 AND s.index_definition <> '[HEAP]'
+                WHEN s.is_primary_key = 1 AND s.index_id <> 0
                 THEN N'--ALTER TABLE ' + QUOTENAME(s.[database_name]) + N'.' + QUOTENAME(s.[schema_name]) + N'.' + QUOTENAME(s.[object_name])
                         + N' DROP CONSTRAINT ' + QUOTENAME(s.index_name) + N';'
-                WHEN s.is_primary_key = 0 AND is_unique_constraint = 1 AND s.index_definition <> '[HEAP]'
+                WHEN s.is_primary_key = 0 AND is_unique_constraint = 1 AND s.index_id <> 0
                 THEN N'--ALTER TABLE ' + QUOTENAME(s.[database_name]) + N'.' + QUOTENAME(s.[schema_name]) + N'.' + QUOTENAME(s.[object_name])
                         + N' DROP CONSTRAINT ' + QUOTENAME(s.index_name) + N';'
-                WHEN s.is_primary_key = 0 AND s.index_definition <> '[HEAP]'
+                WHEN s.is_primary_key = 0 AND s.index_id <> 0
                     THEN N'--DROP INDEX '+ QUOTENAME(s.index_name) + N' ON ' + QUOTENAME(s.[database_name]) + N'.' + 
                         QUOTENAME(s.[schema_name]) + N'.' + QUOTENAME(s.[object_name]) + N';'
                 ELSE N''
@@ -4060,15 +4119,17 @@ BEGIN
 
     SELECT
         column_name AS [Column Name],
-        (SELECT COUNT(*)  
+        CASE WHEN c.index_id = 1 AND c.key_ordinal > 0 THEN
+            /* Clustered key: in the clustered index, plus every nonclustered index */
+            1 + (SELECT COUNT(DISTINCT index_id)
+            FROM #IndexColumns c3
+            WHERE c3.index_id NOT IN (0,1))
+        ELSE
+            (SELECT COUNT(*)  
             FROM #IndexColumns c2 
             WHERE c2.column_name=c.column_name
             AND c2.key_ordinal IS NOT NULL)
-        + CASE WHEN c.index_id = 1 AND c.key_ordinal IS NOT NULL THEN
-            -1+ (SELECT COUNT(DISTINCT index_id)
-            FROM #IndexColumns c3
-            WHERE c3.index_id NOT IN (0,1))
-            ELSE 0 END
+        END
                 AS [Found In],
         system_type_name + 
             CASE max_length WHEN -1 THEN N' (max)' ELSE
@@ -4213,7 +4274,7 @@ BEGIN
 				BEGIN
 				SELECT @ColumnList = N'''', @ColumnListWithApostrophes = N'''';
 				WITH DistinctColumns AS (
-				SELECT DISTINCT QUOTENAME(c.name) AS column_name, QUOTENAME(c.name,'''''''') AS ColumnNameWithApostrophes, c.column_id
+				SELECT DISTINCT QUOTENAME(c.name) AS column_name, N''N'' + QUOTENAME(c.name,'''''''') AS ColumnNameWithApostrophes, c.column_id
 					FROM ' + QUOTENAME(@DatabaseName) + N'.sys.partitions p
 					INNER JOIN ' + QUOTENAME(@DatabaseName) + N'.sys.columns c ON p.object_id = c.object_id
                     INNER JOIN ' + QUOTENAME(@DatabaseName) + N'.sys.index_columns ic on ic.column_id = c.column_id and ic.object_id = c.object_id AND ic.index_id = p.index_id
@@ -4367,7 +4428,7 @@ BEGIN
 						LEFT OUTER JOIN ' + QUOTENAME(@DatabaseName) + N'.sys.partition_range_values prvs ON prvs.function_id = pf.function_id AND prvs.boundary_id = p.partition_number - 1
 						LEFT OUTER JOIN ' + QUOTENAME(@DatabaseName) + N'.sys.partition_range_values prve ON prve.function_id = pf.function_id AND prve.boundary_id = p.partition_number ' ELSE N' ' END 
 						+ N' LEFT OUTER JOIN ' + QUOTENAME(@DatabaseName) + N'.sys.column_store_segments seg ON p.partition_id = seg.partition_id AND ic.index_column_id = seg.column_id AND rg.row_group_id = seg.segment_id
-                        LEFT OUTER JOIN ' + QUOTENAME(@DatabaseName) + N'.sys.column_store_dictionaries d ON p.hobt_id = d.hobt_id AND c.column_id = d.column_id AND seg.secondary_dictionary_id = d.dictionary_id
+                        LEFT OUTER JOIN ' + QUOTENAME(@DatabaseName) + N'.sys.column_store_dictionaries d ON p.hobt_id = d.hobt_id AND ic.index_column_id = d.column_id AND seg.secondary_dictionary_id = d.dictionary_id
 						WHERE rg.object_id = @ObjectID
 						AND rg.state IN (1, 2, 3)
 						AND c.name IN ( ' + @ColumnListWithApostrophes + N')' 
@@ -5017,12 +5078,12 @@ BEGIN
                                 N'Heaps with Forwarded Fetches' AS finding, 
                                 [database_name] AS [Database Name],
                                 N'https://www.brentozar.com/go/SelfLoathing' AS URL,
-                                CASE WHEN h.forwarded_fetch_count >= 922337203685477 THEN '>= 922,337,203,685,477'
-                                    WHEN @DaysUptime < 1 THEN CAST(h.forwarded_fetch_count AS NVARCHAR(256)) + N' forwarded fetches against heap: ' + db_schema_object_indexid
+                                CASE WHEN @DaysUptime < 1 THEN CAST(h.forwarded_fetch_count AS NVARCHAR(256))
+                                    WHEN h.forwarded_fetch_count / @DaysUptime >= 922337203685477 THEN '>= 922,337,203,685,477'
                                     ELSE REPLACE(CONVERT(NVARCHAR(256),CAST(CAST(
-                                    (h.forwarded_fetch_count /*/@DaysUptime */)
+                                    (h.forwarded_fetch_count / @DaysUptime)
                                      AS BIGINT) AS MONEY), 1), '.00', '') 
-                                    END + N' forwarded fetches per day against heap: '
+                                    END + CASE WHEN @DaysUptime < 1 THEN N' forwarded fetches against heap: ' ELSE N' forwarded fetches per day against heap: ' END
                                 + db_schema_object_indexid AS details, 
                                 i.index_definition, 
                                 i.secret_columns,
@@ -5048,9 +5109,7 @@ BEGIN
                            FROM        #IndexPartitionSanity
                            GROUP BY  [object_id],
 								     [database_id],
-								     [schema_name]
-                           HAVING    SUM(forwarded_fetch_count) > 0
-                                    OR SUM(leaf_delete_count) > 0)
+								     [schema_name])
                 INSERT    #BlitzIndexResults ( check_id, index_sanity_id, Priority, findings_group, finding, [database_name], URL, details, index_definition,
                                                secret_columns, index_usage_summary, index_size_summary )
                         SELECT  44 AS check_id, 
@@ -5073,7 +5132,12 @@ BEGIN
                         WHERE    i.index_id = 0 
                                 AND (i.total_reads > 0 OR i.user_updates > 0)
 								AND sz.total_reserved_MB > 10240
-                                AND h.[object_id] IS NULL /*don't duplicate the prior check.*/
+                                AND CASE /*don't duplicate check_id 43 (forwarded fetches) or 49 (deletes, Mode 4 only), but only when they actually list this heap*/
+                                        WHEN h.forwarded_fetch_count / @DaysUptime > 1000
+                                             AND sz.total_reserved_MB >= CASE WHEN (@GetAllDatabases = 1 OR @Mode = 0) THEN @ThresholdMB ELSE sz.total_reserved_MB END THEN 1
+                                        WHEN @Mode = 4 AND h.leaf_delete_count > 0 AND h.forwarded_fetch_count < 1000 * @DaysUptime
+                                             AND sz.total_reserved_MB >= CASE WHEN @GetAllDatabases = 1 THEN @ThresholdMB ELSE sz.total_reserved_MB END THEN 1
+                                        ELSE 0 END = 0
                 OPTION    ( RECOMPILE );
 
             RAISERROR(N'check_id 45: Medium Heaps with reads or writes.', 0,1) WITH NOWAIT;
@@ -5086,9 +5150,7 @@ BEGIN
                            FROM        #IndexPartitionSanity
                            GROUP BY  [object_id],
 								     [database_id],
-								     [schema_name]
-                           HAVING    SUM(forwarded_fetch_count) > 0
-                                    OR SUM(leaf_delete_count) > 0)
+								     [schema_name])
                 INSERT    #BlitzIndexResults ( check_id, index_sanity_id, Priority, findings_group, finding, [database_name], URL, details, index_definition,
                                                secret_columns, index_usage_summary, index_size_summary )
                         SELECT  45 AS check_id, 
@@ -5112,7 +5174,12 @@ BEGIN
                                 AND 
                                     (i.total_reads > 0 OR i.user_updates > 0)
 								AND sz.total_reserved_MB >= 1024 AND sz.total_reserved_MB <= 10240
-                                AND h.[object_id] IS NULL /*don't duplicate the prior check.*/
+                                AND CASE /*don't duplicate check_id 43 (forwarded fetches) or 49 (deletes, Mode 4 only), but only when they actually list this heap*/
+                                        WHEN h.forwarded_fetch_count / @DaysUptime > 1000
+                                             AND sz.total_reserved_MB >= CASE WHEN (@GetAllDatabases = 1 OR @Mode = 0) THEN @ThresholdMB ELSE sz.total_reserved_MB END THEN 1
+                                        WHEN @Mode = 4 AND h.leaf_delete_count > 0 AND h.forwarded_fetch_count < 1000 * @DaysUptime
+                                             AND sz.total_reserved_MB >= CASE WHEN @GetAllDatabases = 1 THEN @ThresholdMB ELSE sz.total_reserved_MB END THEN 1
+                                        ELSE 0 END = 0
                 OPTION    ( RECOMPILE );
 
             RAISERROR(N'check_id 46: Small Heaps with reads or writes.', 0,1) WITH NOWAIT;
@@ -5125,9 +5192,7 @@ BEGIN
                            FROM        #IndexPartitionSanity
                            GROUP BY  [object_id],
 								     [database_id],
-								     [schema_name]
-                           HAVING    SUM(forwarded_fetch_count) > 0
-                                    OR SUM(leaf_delete_count) > 0)
+								     [schema_name])
                 INSERT    #BlitzIndexResults ( check_id, index_sanity_id, Priority, findings_group, finding, [database_name], URL, details, index_definition,
                                                secret_columns, index_usage_summary, index_size_summary )
                         SELECT  46 AS check_id, 
@@ -5151,7 +5216,12 @@ BEGIN
                                 AND 
                                     (i.total_reads > 0 OR i.user_updates > 0)
 								AND sz.total_reserved_MB >= 1 AND sz.total_reserved_MB < 1024
-                                AND h.[object_id] IS NULL /*don't duplicate the prior check.*/
+                                AND CASE /*don't duplicate check_id 43 (forwarded fetches) or 49 (deletes, Mode 4 only), but only when they actually list this heap*/
+                                        WHEN h.forwarded_fetch_count / @DaysUptime > 1000
+                                             AND sz.total_reserved_MB >= CASE WHEN (@GetAllDatabases = 1 OR @Mode = 0) THEN @ThresholdMB ELSE sz.total_reserved_MB END THEN 1
+                                        WHEN @Mode = 4 AND h.leaf_delete_count > 0 AND h.forwarded_fetch_count < 1000 * @DaysUptime
+                                             AND sz.total_reserved_MB >= CASE WHEN @GetAllDatabases = 1 THEN @ThresholdMB ELSE sz.total_reserved_MB END THEN 1
+                                        ELSE 0 END = 0
 						OPTION    ( RECOMPILE );
 
 				            RAISERROR(N'check_id 47: Heap with a Nonclustered Primary Key', 0,1) WITH NOWAIT;
@@ -5289,7 +5359,7 @@ BEGIN
                                 N' Est. benefit per day: ' + 
                                     CASE WHEN magic_benefit_number >= 922337203685477 THEN '>= 922,337,203,685,477'
                                     ELSE REPLACE(CONVERT(NVARCHAR(256),CAST(CAST(
-                                    (magic_benefit_number/@DaysUptime)
+                                    (magic_benefit_number / CASE WHEN sz.create_days < @DaysUptime THEN sz.create_days ELSE @DaysUptime END)
                                      AS BIGINT) AS MONEY), 1), '.00', '') 
                                     END AS details,
                                 missing_index_details AS [definition],
@@ -5665,6 +5735,7 @@ BEGIN
                     FROM    #IndexSanity AS i
                     JOIN    #IndexSanitySize AS sz ON i.index_sanity_id = sz.index_sanity_id
                     WHERE    ( count_key_columns + count_included_columns ) >= 7
+                    AND i.is_CX_columnstore = 0
                     AND sz.total_reserved_MB >= CASE WHEN (@GetAllDatabases = 1 OR @Mode = 0) THEN @ThresholdMB ELSE sz.total_reserved_MB END
                     OPTION    ( RECOMPILE );
 
@@ -5784,7 +5855,7 @@ BEGIN
                                     + N' has ' + CAST((total_columns) AS NVARCHAR(10))
                                     + N' total columns with a max possible width of ' + CAST(sum_max_length AS NVARCHAR(10))
                                     + N' bytes.' +
-                                    CASE WHEN count_lob_columns > 0 THEN CAST((count_lob_columns) AS NVARCHAR(10))
+                                    CASE WHEN count_lob_columns > 0 THEN N' ' + CAST((count_lob_columns) AS NVARCHAR(10))
                                         + ' columns are LOB types.' ELSE ''
                                     END
                                         AS details,
@@ -5809,7 +5880,7 @@ BEGIN
                             SELECT [object_id],
 								   [database_id],
 								   [schema_name],
-                                SUM(CASE WHEN system_type_name IN ('varchar','nvarchar','char') OR max_length=-1 THEN 1 ELSE 0 END) AS string_or_LOB_columns,
+                                SUM(CASE WHEN system_type_name IN ('varchar','nvarchar','char','nchar') OR max_length=-1 THEN 1 ELSE 0 END) AS string_or_LOB_columns,
                                 COUNT(*) AS total_columns
                             FROM #IndexColumns ic
                             WHERE index_id IN (1,0) /*Heap or clustered only*/
@@ -6115,9 +6186,8 @@ BEGIN
                             N'' AS index_usage_summary,
                             ISNULL(sz.index_size_summary,'') AS index_size_summary
                     FROM    #IndexSanity AS i
-                    JOIN #IndexSanitySize sz ON i.index_sanity_id = sz.index_sanity_id
+                    LEFT JOIN #IndexSanitySize sz ON i.index_sanity_id = sz.index_sanity_id
                     WHERE i.is_XML = 1
-                    AND sz.total_reserved_MB >= CASE WHEN (@GetAllDatabases = 1 OR @Mode = 0) THEN @ThresholdMB ELSE sz.total_reserved_MB END
 					OPTION    ( RECOMPILE );
 
             RAISERROR(N'check_id 61: Columnstore indexes', 0,1) WITH NOWAIT;
@@ -6161,9 +6231,8 @@ BEGIN
                             i.index_usage_summary,
                             ISNULL(sz.index_size_summary,'') AS index_size_summary
                     FROM    #IndexSanity AS i
-                    JOIN #IndexSanitySize sz ON i.index_sanity_id = sz.index_sanity_id
+                    LEFT JOIN #IndexSanitySize sz ON i.index_sanity_id = sz.index_sanity_id
                     Where i.is_spatial = 1
-                    AND sz.total_reserved_MB >= CASE WHEN (@GetAllDatabases = 1 OR @Mode = 0) THEN @ThresholdMB ELSE sz.total_reserved_MB END
 					OPTION    ( RECOMPILE );
 
             RAISERROR(N'check_id 129: JSON indexes', 0,1) WITH NOWAIT;
@@ -6617,9 +6686,9 @@ BEGIN
 				'Repeated Calculations' AS findings_group,
 				'Computed Columns Not Persisted' AS finding,
 				cc.database_name,
-				'' AS URL,
-				'The computed column ' + QUOTENAME(cc.column_name) + ' on ' + QUOTENAME(cc.schema_name) + '.' + QUOTENAME(cc.table_name) + ' is not persisted, which means it will be calculated when a query runs.' + 
-				'You can change this with the following command, if the definition is deterministic: ALTER TABLE ' + QUOTENAME(cc.schema_name) + '.' + QUOTENAME(cc.table_name) + ' ALTER COLUMN ' + cc.column_name +
+				'https://www.brentozar.com/go/serialudf' AS URL,
+				'The computed column ' + QUOTENAME(cc.column_name) + ' on ' + QUOTENAME(cc.schema_name) + '.' + QUOTENAME(cc.table_name) + ' is not persisted, which means it will be calculated when a query runs. ' + 
+				'You can change this with the following command, if the definition is deterministic: ALTER TABLE ' + QUOTENAME(cc.schema_name) + '.' + QUOTENAME(cc.table_name) + ' ALTER COLUMN ' + QUOTENAME(cc.column_name) +
 				' ADD PERSISTED'  AS details,
 				cc.column_definition,
 				'N/A' AS secret_columns,
@@ -6638,7 +6707,7 @@ BEGIN
 				'Abnormal Design Pattern' AS findings_group,
 				'Temporal Tables',
 				t.database_name,
-				'' AS URL,
+				'https://www.brentozar.com/go/AbnormalPsychology' AS URL,
 				'The table ' + QUOTENAME(t.schema_name) + '.' + QUOTENAME(t.table_name) + ' is a temporal table, with rows versioned in ' 
 					+ QUOTENAME(t.history_schema_name) + '.' + QUOTENAME(t.history_table_name) + ' on History columns ' + QUOTENAME(t.start_column_name) + ' and ' + QUOTENAME(t.end_column_name) + '.'
 				 AS details,
@@ -7209,7 +7278,7 @@ BEGIN
 				ON i.index_sanity_id=sz.index_sanity_id
 			GROUP BY DB_NAME(i.database_id)	 
 			UNION ALL
-			SELECT  CASE WHEN @GetAllDatabases = 1 THEN N'All Databases' ELSE N'Database ' + N' as of ' + CONVERT(NVARCHAR(16),GETDATE(),121) END,        
+			SELECT  CASE WHEN @GetAllDatabases = 1 THEN N'All Databases' ELSE N'Database ' + QUOTENAME(@DatabaseName) + N' as of ' + CONVERT(NVARCHAR(16),GETDATE(),121) END,        
 					@ScriptVersionName,   
 					N'From Your Community Volunteers' ,   
 					N'http://FirstResponderKit.org' ,
@@ -7435,19 +7504,19 @@ BEGIN
 										i.[object_name] AS [Object Name], 
 										ISNULL(i.index_name, '''') AS [Index Name],
                                         CASE 
-						                    WHEN i.is_primary_key = 1 AND i.index_definition <> ''[HEAP]''
+						                    WHEN i.is_primary_key = 1 AND i.index_id <> 0
 							                    THEN N''--ALTER TABLE '' + QUOTENAME(i.[database_name]) + N''.'' + QUOTENAME(i.[schema_name]) + N''.'' + QUOTENAME(i.[object_name]) +
 							                         N'' DROP CONSTRAINT '' + QUOTENAME(i.index_name) + N'';''
-						                    WHEN i.is_primary_key = 0 AND i.is_unique_constraint = 1 AND i.index_definition <> ''[HEAP]''
+						                    WHEN i.is_primary_key = 0 AND i.is_unique_constraint = 1 AND i.index_id <> 0
 							                    THEN N''--ALTER TABLE '' + QUOTENAME(i.[database_name]) + N''.'' + QUOTENAME(i.[schema_name]) + N''.'' + QUOTENAME(i.[object_name]) +
 							                         N'' DROP CONSTRAINT '' + QUOTENAME(i.index_name) + N'';''
-						                    WHEN i.is_primary_key = 0 AND i.index_definition <> ''[HEAP]''
+						                    WHEN i.is_primary_key = 0 AND i.index_id <> 0
 						                        THEN N''--DROP INDEX ''+ QUOTENAME(i.index_name) + N'' ON '' + QUOTENAME(i.[database_name]) + N''.'' +
 							                         QUOTENAME(i.[schema_name]) + N''.'' + QUOTENAME(i.[object_name]) + N'';''
 						                ELSE N''''
 						                END AS [Drop TSQL],
 					                    CASE 
-						                    WHEN i.index_definition = ''[HEAP]'' THEN N''''
+						                    WHEN i.index_id = 0 THEN N''''
 					                            ELSE N''--'' + ict.create_tsql END AS [Create TSQL],
 										CAST(i.index_id AS NVARCHAR(10))AS [Index ID],
 										db_schema_object_indexid AS [Details: schema.table.index(indexid)], 
@@ -7612,19 +7681,19 @@ BEGIN
 					i.modify_date AS [Modify Date],
 					more_info AS [More Info],
                     CASE 
-						 WHEN i.is_primary_key = 1 AND i.index_definition <> '[HEAP]'
+						 WHEN i.is_primary_key = 1 AND i.index_id <> 0
 							THEN N'--ALTER TABLE ' + QUOTENAME(i.[database_name]) + N'.' + QUOTENAME(i.[schema_name]) + N'.' + QUOTENAME(i.[object_name])
 							     + N' DROP CONSTRAINT ' + QUOTENAME(i.index_name) + N';'
-						 WHEN i.is_primary_key = 0 AND i.is_unique_constraint = 1 AND i.index_definition <> '[HEAP]'
+						 WHEN i.is_primary_key = 0 AND i.is_unique_constraint = 1 AND i.index_id <> 0
 							THEN N'--ALTER TABLE ' + QUOTENAME(i.[database_name]) + N'.' + QUOTENAME(i.[schema_name]) + N'.' + QUOTENAME(i.[object_name])
 							     + N' DROP CONSTRAINT ' + QUOTENAME(i.index_name) + N';'
-						 WHEN i.is_primary_key = 0 AND i.index_definition <> '[HEAP]'
+						 WHEN i.is_primary_key = 0 AND i.index_id <> 0
 						     THEN N'--DROP INDEX '+ QUOTENAME(i.index_name) + N' ON ' + QUOTENAME(i.[database_name]) + N'.' + 
 							     QUOTENAME(i.[schema_name]) + N'.' + QUOTENAME(i.[object_name]) + N';'
 						 ELSE N''
 						 END AS [Drop TSQL],
 					CASE 
-						WHEN i.index_definition = '[HEAP]' THEN N''
+						WHEN i.index_id = 0 THEN N''
 					    ELSE N'--' + ict.create_tsql END AS [Create TSQL], 
 					1 AS [Display Order]
             INTO #Mode2Temp

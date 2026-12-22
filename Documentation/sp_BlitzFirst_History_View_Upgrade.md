@@ -19,6 +19,10 @@ EXEC master.dbo.sp_BlitzFirst
     @OutputTableNameWaitStats = N'BlitzFirst_WaitStats';
 ```
 
+That same owner-run call also refreshes the `_Categories` table of the wait stats output
+when a release adds wait types (such as `CXSYNC_PORT` and `CXSYNC_CONSUMER`). The refresh
+truncates and reloads the table, which needs `ALTER` permission on it.
+
 That first call needs permission to alter the existing views. A collector that
 can only insert history rows cannot perform this migration. Run it as the
 history database owner instead of permanently granting the scheduled collector
