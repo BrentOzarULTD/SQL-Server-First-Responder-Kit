@@ -6387,16 +6387,19 @@ BEGIN
 
             RAISERROR(N'check_id 69: Column collation does not match database collation', 0,1) WITH NOWAIT;
                 WITH count_columns AS (
-                            SELECT [object_id],
-								   database_id,
-								   schema_name,
+                            SELECT ic.[object_id],
+								   ic.database_id,
+								   ic.schema_name,
+								   d.collation_name AS database_collation,
                                    COUNT(*) AS column_count
                             FROM #IndexColumns ic
-                            WHERE index_id IN (1,0) /*Heap or clustered only*/
-                            AND collation_name <> @collation
-                            GROUP BY [object_id],
-								     database_id,
-								     schema_name
+                            JOIN sys.databases d ON d.database_id = ic.database_id
+                            WHERE ic.index_id IN (1,0) /*Heap or clustered only*/
+                            AND ic.collation_name COLLATE DATABASE_DEFAULT <> d.collation_name COLLATE DATABASE_DEFAULT
+                            GROUP BY ic.[object_id],
+								     ic.database_id,
+								     ic.schema_name,
+								     d.collation_name
                             )
                 INSERT    #BlitzIndexResults ( check_id, index_sanity_id, Priority, findings_group, finding, [database_name], URL, details, index_definition,
                                                secret_columns, index_usage_summary, index_size_summary )
@@ -6411,7 +6414,7 @@ BEGIN
                                     + N' has ' + CAST(column_count AS NVARCHAR(20))
                                     + N' column' + CASE WHEN column_count > 1 THEN 's' ELSE '' END
                                     + N' with a different collation than the db collation of '
-                                    + @collation    AS details,
+                                    + cc.database_collation    AS details,
                                 i.index_definition,
                                 secret_columns, 
                                 ISNULL(i.index_usage_summary,''),
