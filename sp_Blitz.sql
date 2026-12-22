@@ -1338,12 +1338,8 @@ BEGIN
 			BEGIN
 
 				/*
-				Extract DBCC DBINFO data from the server. This data is used for check 2 using
-				the dbi_LastLogBackupTime field and check 68 using the dbi_LastKnownGood field.
-				NB: DBCC DBINFO is not available on AWS RDS databases so if the server is RDS
-				(which will have previously triggered inserting a checkID 223 record) and at
-				least one of the relevant checks is not being skipped then we can extract the
-				dbinfo information.
+				Collect DBCC DBINFO for check 68 unless it is skipped or this is AWS RDS.
+				Check 2 uses dbi_LastLogBackupTime when available and falls back to msdb otherwise.
 				*/
 				IF NOT EXISTS
 				(
@@ -1354,7 +1350,7 @@ BEGIN
 				(
 					SELECT  1/0
 					FROM    #SkipChecks
-					WHERE   DatabaseName IS NULL AND CheckID IN (2, 68)
+					WHERE   DatabaseName IS NULL AND CheckID = 68
 				)
 					BEGIN
 
