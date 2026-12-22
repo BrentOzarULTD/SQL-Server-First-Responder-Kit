@@ -237,7 +237,8 @@ BEGIN
         @extract_sql nvarchar(MAX),
         @validation_sql nvarchar(MAX),
         @xe bit,
-        @xd bit;
+        @xd bit,
+        @tz sysname = NULL; /*the server's time zone, when we can get it*/
 
     /*Temporary objects used in the procedure*/
     DECLARE
@@ -345,6 +346,31 @@ BEGIN
                         @EndDate
                     )
             END;
+
+    /*
+    The math above uses today's UTC offset, which is wrong for dates on the other side of a
+    daylight saving change. When we can get the server's time zone (2022+), use it instead.
+    */
+    IF (@ProductVersionMajor >= 16 OR @Azure = 1)
+    BEGIN
+        EXECUTE sys.sp_executesql
+            N'SELECT @tz = z.name FROM sys.time_zone_info AS z WHERE z.name = CURRENT_TIMEZONE_ID();',
+            N'@tz sysname OUTPUT',
+            @tz OUTPUT;
+    END;
+
+    IF @tz IS NOT NULL
+    BEGIN
+        IF @StartDateOriginal IS NOT NULL
+        BEGIN
+            SET @StartDate = CONVERT(datetime, @StartDateOriginal AT TIME ZONE @tz AT TIME ZONE 'UTC');
+        END;
+
+        IF @EndDateOriginal IS NOT NULL
+        BEGIN
+            SET @EndDate = CONVERT(datetime, @EndDateOriginal AT TIME ZONE @tz AT TIME ZONE 'UTC');
+        END;
+    END;
 
     SELECT
         @StartDateUTC = @StartDate,
@@ -1502,6 +1528,15 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
         IF  @TargetTimestampColumnName IS NULL
         AND @xe IS NULL
         AND @xd = 1
+        AND @tz IS NOT NULL
+        BEGIN
+            SELECT
+                @StartDate = CONVERT(datetime, @StartDate AT TIME ZONE 'UTC' AT TIME ZONE @tz),
+                @EndDate = CONVERT(datetime, @EndDate AT TIME ZONE 'UTC' AT TIME ZONE @tz);
+        END;
+        ELSE IF  @TargetTimestampColumnName IS NULL
+        AND @xe IS NULL
+        AND @xd = 1
         BEGIN
             SELECT
                 @StartDate =
@@ -1575,17 +1610,22 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
             d1.deadlock_xml,
             /*@lasttranstarted is local server time. Convert it to UTC, because event_date is treated as UTC from here on.*/
             event_date =
-                DATEADD
-                (
-                    MINUTE,
-                    DATEDIFF
-                    (
-                        MINUTE,
-                        SYSDATETIME(),
-                        GETUTCDATE()
-                    ),
-                    d1.deadlock_xml.value('(/deadlock/process-list/process/@lasttranstarted)[1]', 'datetime2')
-                ),
+                CASE
+                    WHEN @tz IS NOT NULL
+                    THEN CONVERT(datetime2, d1.deadlock_xml.value('(/deadlock/process-list/process/@lasttranstarted)[1]', 'datetime2') AT TIME ZONE @tz AT TIME ZONE 'UTC')
+                    ELSE
+                        DATEADD
+                        (
+                            MINUTE,
+                            DATEDIFF
+                            (
+                                MINUTE,
+                                SYSDATETIME(),
+                                GETUTCDATE()
+                            ),
+                            d1.deadlock_xml.value('(/deadlock/process-list/process/@lasttranstarted)[1]', 'datetime2')
+                        )
+                END,
             victim_id = d1.deadlock_xml.value('(/deadlock/victim-list/victimProcess/@id)[1]', 'nvarchar(256)'),
             is_parallel = d1.deadlock_xml.exist('/deadlock/resource-list/exchangeEvent'),
             is_parallel_batch = d1.deadlock_xml.exist('/deadlock/resource-list/SyncPoint'),
@@ -1666,18 +1706,8 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
         (
             SELECT
                 dd.deadlock_xml,
-                event_date =
-                    DATEADD
-                    (
-                        MINUTE,
-                        DATEDIFF
-                        (
-                            MINUTE,
-                            GETUTCDATE(),
-                            SYSDATETIME()
-                        ),
-                        dd.event_date
-                    ),
+                /*Stays UTC: two deadlocks can share a local time when clocks fall back*/
+                event_date = dd.event_date,
                 dd.victim_id,
                 is_parallel =
                     CONVERT(tinyint, dd.is_parallel) +
@@ -1748,18 +1778,8 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
         RAISERROR('Grab the full resource list %s', 0, 1, @d) WITH NOWAIT;
 
         SELECT
-            event_date =
-                DATEADD
-                (
-                    MINUTE,
-                    DATEDIFF
-                    (
-                        MINUTE,
-                        GETUTCDATE(),
-                        SYSDATETIME()
-                    ),
-                    dr.event_date
-                ),
+            /*Stays UTC: two deadlocks can share a local time when clocks fall back*/
+            event_date = dr.event_date,
             dr.victim_id,
             dr.resource_xml
         INTO
@@ -2426,12 +2446,12 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
         /*Begin checks based on parsed values*/
 
         /*
-        First, revert these back since we already converted the event data to local time,
-        and searches will break if we use the times converted over to UTC for the event data
+        event_date is UTC, so compare it with the UTC versions of the dates, and only
+        when dates were passed in
         */
         SELECT
-            @StartDate = @StartDateOriginal,
-            @EndDate = @EndDateOriginal;
+            @StartDate = CASE WHEN @StartDateOriginal IS NOT NULL THEN @StartDateUTC END,
+            @EndDate = CASE WHEN @EndDateOriginal IS NOT NULL THEN @EndDateUTC END;
 
         /*
         Apply @ObjectName, @StoredProcName, and @DeadlockType to whole deadlocks, and make the
@@ -3996,7 +4016,7 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
         (
             -1,
             N'sp_BlitzLock version ' + CONVERT(nvarchar(10), @Version),
-            N'Results for ' + CONVERT(nvarchar(10), ISNULL(@StartDate, DATEADD(DAY, -7, SYSDATETIME())), 23) + N' through ' + CONVERT(nvarchar(10), ISNULL(@EndDate, SYSDATETIME()), 23),
+            N'Results for ' + CONVERT(nvarchar(10), ISNULL(@StartDateOriginal, DATEADD(DAY, -7, SYSDATETIME())), 23) + N' through ' + CONVERT(nvarchar(10), ISNULL(@EndDateOriginal, SYSDATETIME()), 23),
             N'http://FirstResponderKit.org/',
             N'To get help or add your own contributions to the SQL Server First Responder Kit, join us at http://FirstResponderKit.org.'
         );
@@ -4344,6 +4364,24 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
             SELECT
                 d.deadlock_type,
                 d.event_date,
+                /*For display only; event_date stays UTC for the joins*/
+                event_date_local =
+                    CASE
+                        WHEN @tz IS NOT NULL
+                        THEN CONVERT(datetime2, d.event_date AT TIME ZONE 'UTC' AT TIME ZONE @tz)
+                        ELSE
+                            DATEADD
+                            (
+                                MINUTE,
+                                DATEDIFF
+                                (
+                                    MINUTE,
+                                    GETUTCDATE(),
+                                    SYSDATETIME()
+                                ),
+                                d.event_date
+                            )
+                    END,
                 database_name =
                     DB_NAME(d.database_id),
                 database_name_x =
@@ -4435,7 +4473,7 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
                 server_name =
                     @@SERVERNAME,
                 dr.deadlock_type,
-                dr.event_date,
+                event_date = dr.event_date_local,
                 database_name =
                     COALESCE
                     (
