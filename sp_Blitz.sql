@@ -6767,7 +6767,7 @@ IF NOT EXISTS ( SELECT  1
 							'. Why are you clearing wait stats? What are you hiding?'
 							AS Details
 					FROM    #dbcc_events_from_trace d
-					WHERE d.dbcc_event_full_upper = N'DBCC SQLPERF(''SYS.DM_OS_WAIT_STATS'',CLEAR)'
+					WHERE d.dbcc_event_full_upper LIKE N'%DBCC%SQLPERF%SYS.DM_OS_WAIT_STATS%CLEAR%'
 					GROUP BY COALESCE(d.nt_user_name, d.login_name)
 					HAVING COUNT(*) > 0;
 
