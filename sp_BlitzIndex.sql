@@ -291,7 +291,7 @@ SET @SQLServerVersionDescription =
               END
             + ISNULL(@SQLServerEditionName, N'')
     END;
-SET @FilterMB=250;
+SET @FilterMB=500;
 SELECT @ScriptVersionName = 'sp_BlitzIndex(TM) v' + @Version + ' - ' + DATENAME(MM, @VersionDate) + ' ' + RIGHT('0'+DATENAME(DD, @VersionDate),2) + ', ' + DATENAME(YY, @VersionDate);
 SET @IgnoreDatabases = REPLACE(REPLACE(LTRIM(RTRIM(@IgnoreDatabases)), CHAR(10), ''), CHAR(13), '');
 
@@ -2027,7 +2027,6 @@ BEGIN TRY
 			                             AND ps.index_id < 2 ) le
                     WHERE 1=1 
                     ' + CASE WHEN @ObjectID IS NOT NULL THEN N'AND so.object_id=' + CAST(@ObjectID AS NVARCHAR(30)) + N' ' ELSE N' ' END + N'
-                    ' + CASE WHEN @Filter = 2 THEN N'AND ps.reserved_page_count * 8./1024. > ' + CAST(@FilterMB AS NVARCHAR(5)) + N' ' ELSE N' ' END + N'
             GROUP BY ps.object_id, 
 								s.name,
                                 ps.index_id, 
@@ -2321,6 +2320,16 @@ BEGIN TRY
 			EXEC sp_executesql @dsql;
 		END;
 
+		/* @Filter = 2: only keep objects at or above @FilterMB, counting all of their partitions and indexes */
+		IF @Filter = 2
+			DELETE ips
+			FROM #IndexPartitionSanity ips
+			JOIN (SELECT database_id, [object_id]
+					FROM #IndexPartitionSanity
+					GROUP BY database_id, [object_id]
+					HAVING SUM(reserved_MB) < @FilterMB) small
+				ON ips.database_id = small.database_id AND ips.[object_id] = small.[object_id];
+
 		IF @Mode NOT IN(1, 2)
 		BEGIN
         RAISERROR (N'Inserting data into #MissingIndexes',0,1) WITH NOWAIT;
@@ -2595,6 +2604,13 @@ OPTION (RECOMPILE);';
                                     inequality_columns, included_columns, equality_columns_with_data_type, inequality_columns_with_data_type, 
                                     included_columns_with_data_type, sample_query_plan)
         EXEC sp_executesql @dsql, @params = N'@i_DatabaseName NVARCHAR(128)', @i_DatabaseName = @DatabaseName;
+
+		/* Requests on objects under @FilterMB were dropped above with their sizes, so drop them here too, before the top 20 are ranked */
+		IF @Filter = 2
+			DELETE mi
+			FROM #MissingIndexes mi
+			WHERE NOT EXISTS (SELECT 1 FROM #IndexPartitionSanity ips
+								WHERE ips.database_id = mi.database_id AND ips.[object_id] = mi.[object_id]);
 		END;
 
         SET @dsql = N'
