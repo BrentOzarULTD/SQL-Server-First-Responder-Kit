@@ -1398,7 +1398,7 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
         BEGIN
             SET @extract_sql = N'
         SELECT
-            deadlock_xml = ' +
+            deadlock_xml = x.' +
             QUOTENAME(@TargetColumnName) +
             N'
         FROM ' +
@@ -1412,12 +1412,12 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
           ON 1 = 1
         CROSS APPLY x.' +
         QUOTENAME(@TargetColumnName) +
-        N'.nodes(''/event'') AS e(x)
+        N'.nodes(''/event'') AS e(frk_event)
         WHERE
           (
-              e.x.exist(''@name[ .= "xml_deadlock_report"]'') = 1
-           OR e.x.exist(''@name[ .= "database_xml_deadlock_report"]'') = 1
-           OR e.x.exist(''@name[ .= "xml_deadlock_report_filtered"]'') = 1
+              e.frk_event.exist(''@name[ .= "xml_deadlock_report"]'') = 1
+           OR e.frk_event.exist(''@name[ .= "database_xml_deadlock_report"]'') = 1
+           OR e.frk_event.exist(''@name[ .= "xml_deadlock_report_filtered"]'') = 1
           )';
         END;
 
@@ -1426,7 +1426,7 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
         BEGIN
             SET @extract_sql = N'
         SELECT
-            deadlock_xml = ' +
+            deadlock_xml = x.' +
             QUOTENAME(@TargetColumnName) +
             N'
         FROM ' +
@@ -1440,7 +1440,7 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
           ON 1 = 1
         CROSS APPLY x.' +
         QUOTENAME(@TargetColumnName) +
-        N'.nodes(''/deadlock'') AS e(x)
+        N'.nodes(''/deadlock'') AS e(frk_event)
         WHERE 1 = 1';
         END;
        
@@ -1458,7 +1458,7 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
         AND @xd IS NULL
             BEGIN
                 SET @extract_sql = @extract_sql + N'
-        AND e.x.exist(''@timestamp[. >= sql:variable("@StartDate") and . < sql:variable("@EndDate")]'') = 1';
+        AND e.frk_event.exist(''@timestamp[. >= sql:variable("@StartDate") and . < sql:variable("@EndDate")]'') = 1';
         END;
 
 		/*Woof*/
@@ -1467,7 +1467,7 @@ To use sp_BlitzLock in Azure SQL DB, you have two options:
         AND @xd = 1
             BEGIN
                 SET @extract_sql = @extract_sql + N'
-        AND e.x.exist(''(/deadlock/process-list/process/@lasttranstarted)[. >= sql:variable("@StartDate") and . < sql:variable("@EndDate")]'') = 1';
+        AND e.frk_event.exist(''(/deadlock/process-list/process/@lasttranstarted)[. >= sql:variable("@StartDate") and . < sql:variable("@EndDate")]'') = 1';
         END;
 
         SET @extract_sql += N'
