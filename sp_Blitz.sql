@@ -1713,7 +1713,7 @@ BEGIN
 										''Backup'' AS FindingsGroup ,
 										''Backing Up to Same Drive Where Databases Reside'' AS Finding ,
 										''https://www.brentozar.com/go/backup'' AS URL ,
-										CAST(COUNT(1) AS VARCHAR(50)) + '' backups done on drive ''
+										CAST(COUNT(DISTINCT bs.backup_set_id) AS VARCHAR(50)) + '' backups done on drive ''
 										+ UPPER(LEFT(bmf.physical_device_name, 3))
 										+ '' in the last two weeks, where database files also live. This represents a serious risk if that array fails.'' Details
 								FROM    msdb.dbo.backupmediafamily AS bmf
