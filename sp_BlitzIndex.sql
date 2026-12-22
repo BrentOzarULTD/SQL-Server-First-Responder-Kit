@@ -195,6 +195,24 @@ SET @TableName    = COALESCE(@TableName,    PARSENAME(@ObjectName, 1)) /* 1 = Ta
 /* Handle already quoted input if it wasn't fully qualified - only if @ObjectName is null*/
 IF (@ObjectName IS NULL)
    BEGIN
+        /* With @SchemaName passed, a period may be part of the table's name (dbo + my.table).
+           A table that matches @TableName exactly wins, even if the first half looks like the schema (dbo + dbo.Sales). */
+        DECLARE @TableNameHasSchema BIT = 1,
+                @ExactDatabaseName NVARCHAR(128) = COALESCE(CASE WHEN @DatabaseName LIKE N'\[%\]' ESCAPE N'\' THEN PARSENAME(@DatabaseName, 1) ELSE @DatabaseName END, DB_NAME()),
+                @ExactSchemaName NVARCHAR(128) = CASE WHEN @SchemaName LIKE N'\[%\]' ESCAPE N'\' THEN PARSENAME(@SchemaName, 1) ELSE @SchemaName END,
+                @ExactTableSql NVARCHAR(MAX);
+        IF @SchemaName IS NOT NULL AND @TableName LIKE N'%.%' AND DB_ID(@ExactDatabaseName) IS NOT NULL
+        BEGIN
+            /* Same objects the table lookup accepts: tables and indexed views */
+            SET @ExactTableSql = N'SELECT @HasSchema = 0
+                FROM ' + QUOTENAME(@ExactDatabaseName) + N'.sys.objects AS so
+                JOIN ' + QUOTENAME(@ExactDatabaseName) + N'.sys.schemas AS sc ON so.schema_id = sc.schema_id
+                WHERE so.type IN (''U'', ''V'') AND so.name = @Name AND sc.name = @Schema
+                  AND EXISTS (SELECT 1 FROM ' + QUOTENAME(@ExactDatabaseName) + N'.sys.indexes AS si WHERE si.object_id = so.object_id);';
+            EXEC sys.sp_executesql @ExactTableSql, N'@Schema NVARCHAR(128), @Name NVARCHAR(261), @HasSchema BIT OUTPUT',
+                @Schema = @ExactSchemaName, @Name = @TableName, @HasSchema = @TableNameHasSchema OUTPUT;
+        END;
+
         SELECT @DatabaseName = CASE WHEN @DatabaseName LIKE N'\[%\]' ESCAPE N'\' THEN PARSENAME(@DatabaseName,1) ELSE @DatabaseName 
                                END,
                @SchemaName   = ISNULL(
@@ -208,7 +226,10 @@ IF (@ObjectName IS NULL)
                                      END),
                @TableName    = CASE 
                                  WHEN @TableName LIKE N'\[%\].\[%\]' ESCAPE N'\' OR @TableName LIKE N'\[%\]' ESCAPE N'\' THEN PARSENAME(@TableName,1)
-                                 WHEN LEN(@TableName)- LEN(REPLACE(@TableName,'.','')) = 1 THEN PARSENAME(@TableName,1) ELSE @TableName 
+                                 /*Only split on the period when the first half is the schema. dbo + my.table is a table named my.table.*/
+                                 WHEN LEN(@TableName)- LEN(REPLACE(@TableName,'.','')) = 1
+                                  AND @TableNameHasSchema = 1
+                                  AND (@SchemaName IS NULL OR UPPER(@SchemaName) = UPPER(PARSENAME(@TableName,2))) THEN PARSENAME(@TableName,1) ELSE @TableName 
                                 END;
 END;
 
