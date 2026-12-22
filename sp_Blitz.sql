@@ -4235,7 +4235,7 @@ END; /* Exclude SSRS category */
 									SELECT  270 AS CheckID ,
 											1 AS Priority ,
 											'Performance' AS FindingGroup ,
-											'Memory Dangerous Low Recently'  AS Finding ,
+											'Memory Dangerously Low Recently'  AS Finding ,
 											'https://www.brentozar.com/go/memhist' AS URL ,
 											CAST(SUM(1) AS NVARCHAR(10)) + N' instances of ' + CAST(severity_level_desc AS NVARCHAR(100))
 											+ N' severity level memory issues reported in the last 4 hours in sys.dm_os_memory_health_history.'
@@ -4525,7 +4525,7 @@ END; /* Exclude SSRS category */
 								INSERT INTO #BlitzResults(CheckID, Priority, FindingsGroup, Finding, URL, Details)
 									VALUES(128, 20, 'Reliability', 'Unsupported Build of SQL Server', 'https://www.brentozar.com/go/unsupported',
 										'Version ' + CAST(@ProductVersionMajor AS VARCHAR(100)) +
-										'.' + CAST(@ProductVersionMinor AS VARCHAR(100)) + ' is no longer supported by Microsoft. You need to apply a service pack.');
+										'.' + CAST(@ProductVersionMinor AS VARCHAR(100)) + ' is no longer supported by Microsoft. Upgrade to a supported SQL Server build.');
 								END;
 
 							END;
