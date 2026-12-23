@@ -441,6 +441,14 @@ For more info, visit http://FirstResponderKit.org
 			WHEN COALESCE(r.writes, s.writes, 0) = 0
 				AND (r.command IS NULL OR r.command IN (''SELECT'', ''FETCH'', ''RECEIVE''))
 				AND COALESCE(r.open_transaction_count, s.open_transaction_count, 0) <= 1
+				/* writes can be 0 while the open transaction still has uncommitted changes to roll back */
+				AND NOT EXISTS (
+					SELECT 1
+					FROM sys.dm_tran_session_transactions AS tstw
+					JOIN sys.dm_tran_database_transactions AS tdtw ON tdtw.transaction_id = tstw.transaction_id
+					WHERE tstw.session_id = s.session_id
+					AND tdtw.database_transaction_log_record_count > 0
+				)
 			THEN 1 ELSE 0
 		END AS is_read_only,
 		CASE WHEN r.plan_handle IS NOT NULL
