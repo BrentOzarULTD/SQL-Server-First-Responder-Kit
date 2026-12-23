@@ -502,40 +502,38 @@ EXEC sys.sp_executesql @StringToExecute,N'@StartTime datetime2',@StartTime;
 	SET @StringToExecute =N'SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;' + @crlf;
 
 	SET @StringToExecute += N'
-							 SELECT  bs.database_name, bs.database_guid, bs.backup_set_id, bsPrior.backup_set_id AS backup_set_id_prior,
-							         bs.backup_finish_date, bsPrior.backup_finish_date AS backup_finish_date_prior,
-							         DATEDIFF(ss, bsPrior.backup_finish_date, bs.backup_finish_date) AS backup_gap_seconds
+							 SELECT g.database_name, g.database_guid, g.backup_set_id, g.backup_set_id_prior,
+							         g.backup_finish_date, g.backup_finish_date_prior,
+							         DATEDIFF(ss, g.backup_finish_date_prior, g.backup_finish_date) AS backup_gap_seconds
 							 INTO #backup_gaps
-							 FROM ' + QUOTENAME(@MSDBName) + N'.dbo.backupset AS bs
-							 CROSS APPLY ( 
-							 	SELECT TOP 1 bs1.backup_set_id, bs1.backup_finish_date
-							 	FROM ' + QUOTENAME(@MSDBName) + N'.dbo.backupset AS bs1
-							 	WHERE bs.database_name = bs1.database_name
-							 	        AND bs.database_guid = bs1.database_guid
-							 	        AND bs.backup_finish_date > bs1.backup_finish_date
-							 			AND bs.backup_set_id > bs1.backup_set_id
-							 	ORDER BY bs1.backup_finish_date DESC, bs1.backup_set_id DESC 
-							 ) bsPrior
-							 WHERE bs.backup_finish_date > @StartTime
+							 FROM (
+							 	SELECT bs.database_name, bs.database_guid, bs.backup_set_id, bs.backup_finish_date,
+							 	        LAG(bs.backup_set_id) OVER (PARTITION BY bs.database_name, bs.database_guid ORDER BY bs.backup_finish_date, bs.backup_set_id) AS backup_set_id_prior,
+							 	        LAG(bs.backup_finish_date) OVER (PARTITION BY bs.database_name, bs.database_guid ORDER BY bs.backup_finish_date, bs.backup_set_id) AS backup_finish_date_prior
+							 	FROM ' + QUOTENAME(@MSDBName) + N'.dbo.backupset AS bs
+							 	WHERE bs.backup_finish_date IS NOT NULL
+							 ) AS g
+							 WHERE g.backup_finish_date > @StartTime
+							 AND g.backup_finish_date_prior IS NOT NULL
 							 
 							 CREATE CLUSTERED INDEX cx_backup_gaps ON #backup_gaps (database_name, database_guid, backup_set_id, backup_finish_date, backup_gap_seconds);
 							 
-							 WITH max_gaps AS (
-							 SELECT g.database_name, g.database_guid, g.backup_set_id, g.backup_set_id_prior, g.backup_finish_date_prior, 
-							        g.backup_finish_date, MAX(g.backup_gap_seconds) AS max_backup_gap_seconds 
+							 WITH ranked_gaps AS (
+							 SELECT g.database_name, g.database_guid, g.backup_set_id, g.backup_set_id_prior, g.backup_finish_date_prior,
+							        g.backup_finish_date, g.backup_gap_seconds,
+							        ROW_NUMBER() OVER (PARTITION BY g.database_name, g.database_guid
+							                           ORDER BY g.backup_gap_seconds DESC, g.backup_finish_date DESC, g.backup_set_id DESC) AS rn
 							 FROM #backup_gaps AS g
-							 GROUP BY g.database_name, g.database_guid, g.backup_set_id, g.backup_set_id_prior, g.backup_finish_date_prior,  g.backup_finish_date
 												)
-							UPDATE #Backups
-								SET   RPOWorstCaseMinutes = bg.max_backup_gap_seconds / 60.0
-							        , RPOWorstCaseBackupSetID = bg.backup_set_id
+							UPDATE b
+								SET   RPOWorstCaseMinutes = bg.backup_gap_seconds / 60.0
+								       , RPOWorstCaseBackupSetID = bg.backup_set_id
 									, RPOWorstCaseBackupSetFinishTime = bg.backup_finish_date
 									, RPOWorstCaseBackupSetIDPrior = bg.backup_set_id_prior
 									, RPOWorstCaseBackupSetPriorFinishTime = bg.backup_finish_date_prior
 								FROM #Backups b
-								INNER HASH JOIN max_gaps bg ON b.database_name = bg.database_name AND b.database_guid = bg.database_guid
-								LEFT OUTER HASH JOIN max_gaps bgBigger ON bg.database_name = bgBigger.database_name AND bg.database_guid = bgBigger.database_guid AND bg.max_backup_gap_seconds < bgBigger.max_backup_gap_seconds
-								WHERE bgBigger.backup_set_id IS NULL;
+								INNER JOIN ranked_gaps bg ON b.database_name = bg.database_name AND b.database_guid = bg.database_guid
+								WHERE bg.rn = 1;
 								';
 	IF @Debug = 1
 		PRINT @StringToExecute;
