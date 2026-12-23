@@ -260,7 +260,7 @@ AS
         UNION ALL
         SELECT N'Result Set 3: Warnings', N'Finding',      N'VARCHAR(256)',  N'Short label describing the type of finding.'
         UNION ALL
-        SELECT N'Result Set 3: Warnings', N'Warning',      N'VARCHAR(8000)', N'Detailed description of the finding and what to consider doing about it.';
+        SELECT N'Result Set 3: Warnings', N'Warning',      N'NVARCHAR(4000)', N'Detailed description of the finding and what to consider doing about it.';
 
         RETURN;
     END;
@@ -413,7 +413,7 @@ CREATE TABLE #Warnings
     Priority INT,
     DatabaseName NVARCHAR(128),
     Finding VARCHAR(256),
-    Warning VARCHAR(8000)
+    Warning NVARCHAR(4000)
 );
 
 IF NOT EXISTS(SELECT * FROM sys.databases WHERE name = @MSDBName)
@@ -547,7 +547,7 @@ EXEC sys.sp_executesql @StringToExecute,N'@StartTime datetime2',@StartTime;
     UPDATE #Backups
       SET RPOWorstCaseMoreInfoQuery = @MoreInfoHeader + N'SELECT * ' + @crlf
             + N' FROM ' + QUOTENAME(@MSDBName) + '.dbo.backupset ' + @crlf
-            + N' WHERE database_name = ''' + database_name + ''' ' + @crlf
+            + N' WHERE database_name = N''' + REPLACE(database_name, N'''', N'''''') + N''' ' + @crlf
             + N' AND database_guid = ''' + CAST(database_guid AS NVARCHAR(50)) + ''' ' + @crlf
             + N' AND backup_finish_date >= DATEADD(hh, -2, ''' + CAST(CONVERT(DATETIME, RPOWorstCaseBackupSetPriorFinishTime, 102) AS NVARCHAR(100)) + ''') ' + @crlf
             + N' AND backup_finish_date <= DATEADD(hh, 2, ''' + CAST(CONVERT(DATETIME, RPOWorstCaseBackupSetPriorFinishTime, 102) AS NVARCHAR(100)) + ''') ' + @crlf
