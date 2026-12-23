@@ -373,8 +373,8 @@ OPTION (MAXRECURSION 0);
        Only scan the original command so a placeholder in a database name is never expanded again. */
     DECLARE @bracketed nchar(3) = N'[' + @replace_character + N']',
             @start int = 1,
-            @pos int = CASE WHEN @suppress_quotename = 1
-                            THEN CHARINDEX(N'[' + @replace_character + N']', @command) ELSE 0 END,
+            /* [?] is already bracketed, so swap the whole token for the quoted name in both quoting modes. */
+            @pos int = CHARINDEX(N'[' + @replace_character + N']', @command),
             @literal nvarchar(516) = REPLACE(@thisdb,'''','''''');
     SET @cmd = N'';
     WHILE @pos > 0
