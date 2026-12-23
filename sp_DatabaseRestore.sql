@@ -34,7 +34,7 @@ ALTER PROCEDURE [dbo].[sp_DatabaseRestore]
     @RunRecovery BIT = 0,
     @ForceSimpleRecovery BIT = 0,
     @ExistingDBAction TINYINT = 0,
-    @StopAt NVARCHAR(14) = NULL,
+    @StopAt NVARCHAR(30) = NULL, /* longer than the 14 digits we need, so extra characters get rejected instead of silently truncated */
     @OnlyLogsAfter NVARCHAR(14) = NULL,
     @SimpleFolderEnumeration BIT = 0,
     @SkipBackupsAlreadyInMsdb BIT = 0,
@@ -731,6 +731,22 @@ BEGIN
 		RAISERROR('@RunStoredProcAfterRestore must be a procedure name or schema.procedure (1- or 2-part name).', 16, 1) WITH NOWAIT;
 		RETURN;
 	END;
+END;
+
+/* Validate @StopAt before anything is dropped or restored. */
+IF @StopAt IS NOT NULL
+BEGIN
+	IF LEN(@StopAt) <> 14 OR PATINDEX('%[^0-9]%', @StopAt) > 0
+	BEGIN
+		RAISERROR('@StopAt parameter is incorrect. It should contain exactly 14 digits in the format yyyyMMddhhmmss.', 16, 1) WITH NOWAIT;
+		RETURN
+	END
+
+	IF ISDATE(STUFF(STUFF(STUFF(@StopAt, 13, 0, ':'), 11, 0, ':'), 9, 0, ' ')) = 0
+	BEGIN
+		RAISERROR('@StopAt is not a valid datetime.', 16, 1) WITH NOWAIT;
+		RETURN
+	END
 END;
 
 --File Extension cleanup
@@ -1663,18 +1679,6 @@ IF (@StopAt IS NOT NULL)
 BEGIN
 
 	IF @Execute = 'Y' OR @Debug = 1 RAISERROR('@StopAt is NOT NULL, deleting from @FileList', 0, 1) WITH NOWAIT;
-
-	IF LEN(@StopAt) <> 14 OR PATINDEX('%[^0-9]%', @StopAt) > 0
-	BEGIN
-		RAISERROR('@StopAt parameter is incorrect. It should contain exactly 14 digits in the format yyyyMMddhhmmss.', 16, 1) WITH NOWAIT;
-		RETURN
-	END
-
-	IF ISDATE(STUFF(STUFF(STUFF(@StopAt, 13, 0, ':'), 11, 0, ':'), 9, 0, ' ')) = 0
-	BEGIN
-		RAISERROR('@StopAt is not a valid datetime.', 16, 1) WITH NOWAIT;
-		RETURN
-	END
 
 	-- Add the STOPAT parameter to the log recovery options but change the value to a valid DATETIME, e.g. '20211118040230' -> '20211118 04:02:30'
 	SET @LogRecoveryOption += ', STOPAT = ''' + STUFF(STUFF(STUFF(@StopAt, 13, 0, ':'), 11, 0, ':'), 9, 0, ' ') + ''''
