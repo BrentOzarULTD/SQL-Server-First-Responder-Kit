@@ -534,10 +534,14 @@ For more info, visit http://FirstResponderKit.org
 		HAVING COUNT(*) > 1
 	) AS a ON a.session_id = h.session_id;
 
-	/* KILL works on the whole session, so keep one row each: rolling back first, then blocked, then the oldest request. */
+	/* KILL works on the whole session, so keep one row each: rolling back first, then a request that matches the
+	   request-level filters (so a matching sibling isn't thrown away), then blocked, then the oldest request. */
 	WITH dupes AS (
 		SELECT ROW_NUMBER() OVER (PARTITION BY session_id ORDER BY
-			CASE WHEN [status] = 'rollback' THEN 0 WHEN blocking_session_id > 0 THEN 1 ELSE 2 END,
+			CASE WHEN [status] = 'rollback' THEN 0 ELSE 1 END,
+			CASE WHEN (@DatabaseName IS NULL OR database_name = @DatabaseName)
+				AND (@SPIDState IS NULL OR (@SPIDState = 'S' AND [status] = 'sleeping') OR (@SPIDState = 'R' AND [status] = 'running')) THEN 0 ELSE 1 END,
+			CASE WHEN blocking_session_id > 0 THEN 0 ELSE 1 END,
 			ISNULL(start_time, '99991231'), Id) AS rn
 		FROM #hitlist
 	)
@@ -621,6 +625,7 @@ For more info, visit http://FirstResponderKit.org
 			AND (@LeadBlockers IS NULL OR (
 				EXISTS (SELECT 1 FROM #blocked AS blocked WHERE blocked.blocking_session_id = h.session_id)
 				AND (h.blocking_session_id IS NULL OR h.blocking_session_id = 0)
+				AND NOT EXISTS (SELECT 1 FROM #blocked AS waiting WHERE waiting.session_id = h.session_id)
 			));
 		END;
 	END; /* End of filter logic */
@@ -644,6 +649,7 @@ For more info, visit http://FirstResponderKit.org
 	WHERE t.KillRecommended = 1
 	AND blocked_stats.cnt > 0
 	AND (t.blocking_session_id IS NULL OR t.blocking_session_id = 0)
+	AND NOT EXISTS (SELECT 1 FROM #blocked AS waiting WHERE waiting.session_id = t.session_id)
 	AND (t.Reason IS NULL OR t.Reason = N'Targeted by @SPID parameter.');
 
 	/* Sleeping with open transactions */
