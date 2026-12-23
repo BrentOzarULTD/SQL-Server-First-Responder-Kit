@@ -133,13 +133,13 @@ AS
         UNION ALL
         SELECT N'Result Set 1: Backup Statistics', N'database_guid',                     N'UNIQUEIDENTIFIER',  N'Unique identifier for the database, as recorded in msdb.'
         UNION ALL
-        SELECT N'Result Set 1: Backup Statistics', N'RPOWorstCaseMinutes',               N'DECIMAL(18,1)',     N'Worst-case Recovery Point Objective in minutes: the largest observed gap between consecutive backups in the time window.'
+        SELECT N'Result Set 1: Backup Statistics', N'RPOWorstCaseMinutes',               N'DECIMAL(18,1)',     N'Worst-case Recovery Point Objective in minutes: the largest observed gap between consecutive backups in the time window, or the time since the last backup if that is longer (local msdb, online writable databases outside availability groups).'
         UNION ALL
         SELECT N'Result Set 1: Backup Statistics', N'RTOWorstCaseMinutes',               N'DECIMAL(18,1)',     N'Worst-case Recovery Time Objective in minutes: estimated time to restore the largest backup chain needed to recover.'
         UNION ALL
-        SELECT N'Result Set 1: Backup Statistics', N'RPOWorstCaseBackupSetID',           N'INT',              N'Backup set ID of the backup at the end of the worst RPO gap.'
+        SELECT N'Result Set 1: Backup Statistics', N'RPOWorstCaseBackupSetID',           N'INT',              N'Backup set ID of the backup at the end of the worst RPO gap. NULL when the worst gap is still open (the time since the last backup).'
         UNION ALL
-        SELECT N'Result Set 1: Backup Statistics', N'RPOWorstCaseBackupSetFinishTime',   N'DATETIME',         N'Finish time of the backup set at the end of the worst RPO gap.'
+        SELECT N'Result Set 1: Backup Statistics', N'RPOWorstCaseBackupSetFinishTime',   N'DATETIME',         N'Finish time of the backup set at the end of the worst RPO gap. NULL when the worst gap is still open (the time since the last backup).'
         UNION ALL
         SELECT N'Result Set 1: Backup Statistics', N'RPOWorstCaseBackupSetIDPrior',      N'INT',              N'Backup set ID of the backup immediately before the worst RPO gap.'
         UNION ALL
@@ -541,6 +541,30 @@ EXEC sys.sp_executesql @StringToExecute,N'@StartTime datetime2',@StartTime;
 		PRINT @StringToExecute;
 
 	EXEC sys.sp_executesql @StringToExecute, N'@StartTime DATETIME2', @StartTime;
+
+	/* The time since the last backup counts too: if the server died right now, that's what you'd lose.
+	   Only for local history of a database that's still here. AG databases are skipped because
+	   their backups may be running on another replica. */
+	IF LOWER(@MSDBName) = N'msdb'
+	    UPDATE b
+	      SET RPOWorstCaseMinutes = DATEDIFF(SECOND, lb.backup_finish_date, GETDATE()) / 60.0
+	        , RPOWorstCaseBackupSetID = NULL
+	        , RPOWorstCaseBackupSetFinishTime = NULL
+	        , RPOWorstCaseBackupSetIDPrior = lb.backup_set_id
+	        , RPOWorstCaseBackupSetPriorFinishTime = lb.backup_finish_date
+	    FROM #Backups AS b
+	    INNER JOIN sys.databases AS d ON d.name = b.database_name
+	        AND d.state = 0 AND d.is_read_only = 0 AND d.replica_id IS NULL
+	    INNER JOIN sys.database_recovery_status AS drs ON drs.database_id = d.database_id
+	        AND drs.database_guid = b.database_guid
+	    CROSS APPLY (SELECT TOP (1) bs.backup_set_id, bs.backup_finish_date
+	                 FROM msdb.dbo.backupset AS bs
+	                 WHERE bs.database_name = b.database_name AND bs.database_guid = b.database_guid
+	                   AND bs.backup_finish_date IS NOT NULL
+	                 ORDER BY bs.backup_finish_date DESC, bs.backup_set_id DESC) AS lb
+	    /* Compare whole seconds, because RPOWorstCaseMinutes is rounded. -1 lets a brand-new first backup show 0 instead of NULL. */
+	    WHERE DATEDIFF(SECOND, lb.backup_finish_date, GETDATE())
+	        > ISNULL(DATEDIFF(SECOND, b.RPOWorstCaseBackupSetPriorFinishTime, b.RPOWorstCaseBackupSetFinishTime), -1);
 
 	RAISERROR('Updating #Backups with worst RPO case queries', 0, 1) WITH NOWAIT;
 
