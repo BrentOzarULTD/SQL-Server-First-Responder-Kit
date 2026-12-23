@@ -669,6 +669,11 @@ BEGIN
 END;
 
 /*check input parameters*/
+IF @ExistingDBAction = 3 AND @ContinueLogs = 1
+BEGIN
+	RAISERROR('@ExistingDBAction = 3 (drop the database) can''t be combined with @ContinueLogs = 1, because there would be no database left to apply logs to.', 16, 1) WITH NOWAIT;
+	RETURN;
+END;
 IF NOT @MaxTransferSize IS NULL
 BEGIN
 	IF @MaxTransferSize > 4194304 AND @IsS3 = 0 -- S3: S3 has its own ceiling, checked in the S3 block above
