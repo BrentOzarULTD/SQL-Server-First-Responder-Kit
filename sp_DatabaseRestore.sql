@@ -315,7 +315,6 @@ DECLARE @cmd NVARCHAR(4000) = N'', --Holds xp_cmdshell command
 		@LogRestoreRanking INT = 1, --Holds Log iteration # when multiple paths & backup files are being stripped
 		@LogFirstLSN NUMERIC(25, 0), --Holds first LSN in log backup headers
 		@LogLastLSN NUMERIC(25, 0), --Holds last LSN in log backup headers
-		@LogLastNameInMsdbAS NVARCHAR(MAX) = N'', -- Holds last TRN file name already restored
 		@FileListParamSQL NVARCHAR(4000) = N'', --Holds INSERT list for #FileListParameters
 		@BackupParameters NVARCHAR(500) = N'', --Used to save BlockSize, MaxTransferSize and BufferCount
         @RestoreDatabaseID SMALLINT, --Holds DB_ID of @RestoreDatabaseName
@@ -1631,23 +1630,29 @@ IF @IsS3 = 1 AND @ContinueLogs = 1 AND @DatabaseLastLSN IS NOT NULL
 
 IF @SkipBackupsAlreadyInMsdb = 1
 BEGIN
+	DECLARE @LogsSkipped INT;
 
-	SELECT TOP 1 @LogLastNameInMsdbAS = bf.physical_device_name
-		FROM msdb.dbo.backupmediafamily bf
-		INNER JOIN msdb.dbo.backupset bs ON bs.media_set_id = bf.media_set_id
-		INNER JOIN msdb.dbo.restorehistory rh ON rh.backup_set_id = bs.backup_set_id
-		WHERE physical_device_name like @BackupPathLog + '%'
-		AND rh.destination_database_name = @UnquotedRestoreDatabaseName
-		ORDER BY physical_device_name DESC
-
-	IF @Debug = 1
-	BEGIN
-		SELECT 'Keeping LOG backups with name > : ' + @LogLastNameInMsdbAS
-	END
-
+	/* Skip only the exact log files already restored since this database's last full restore.
+	   An older full restored over it needs those logs again. */
 	DELETE fl
 	FROM @FileList AS fl
-	WHERE fl.BackupPath + fl.BackupFile <= @LogLastNameInMsdbAS
+	WHERE EXISTS (
+		SELECT 1
+		FROM msdb.dbo.restorehistory AS rh
+		INNER JOIN msdb.dbo.backupset AS bs ON bs.backup_set_id = rh.backup_set_id
+		INNER JOIN msdb.dbo.backupmediafamily AS bf ON bf.media_set_id = bs.media_set_id
+		WHERE rh.destination_database_name = @UnquotedRestoreDatabaseName
+		AND rh.restore_type = 'L'
+		AND rh.restore_history_id > ISNULL((
+			SELECT MAX(rhFull.restore_history_id)
+			FROM msdb.dbo.restorehistory AS rhFull
+			WHERE rhFull.destination_database_name = @UnquotedRestoreDatabaseName
+			AND rhFull.restore_type = 'D'), 0)
+		AND bf.physical_device_name = (fl.BackupPath + fl.BackupFile) COLLATE DATABASE_DEFAULT
+	);
+
+	SET @LogsSkipped = @@ROWCOUNT;
+	IF @Debug = 1 RAISERROR('@SkipBackupsAlreadyInMsdb: skipping %d log file(s) already restored', 0, 1, @LogsSkipped) WITH NOWAIT;
 END
 
 
