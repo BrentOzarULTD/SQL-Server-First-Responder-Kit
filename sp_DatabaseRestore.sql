@@ -1945,7 +1945,7 @@ DECLARE @OrphanUsers TABLE (SqlToExecute NVARCHAR(MAX));
 USE ' + @RestoreDatabaseName + ';
 
 INSERT @OrphanUsers
-SELECT ''ALTER USER ['' + d.name + ''] WITH LOGIN = ['' + d.name + '']; ''
+SELECT ''ALTER USER '' + QUOTENAME(d.name) + '' WITH LOGIN = '' + QUOTENAME(d.name) + ''; ''
 	FROM  sys.database_principals d
 	INNER JOIN master.sys.server_principals s ON d.name COLLATE DATABASE_DEFAULT = s.name COLLATE DATABASE_DEFAULT
 	WHERE d.type_desc = ''SQL_USER''
