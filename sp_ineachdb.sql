@@ -379,7 +379,11 @@ OPTION (MAXRECURSION 0);
     SET @cmd = N'';
     WHILE @pos > 0
     BEGIN
-      SET @cmd += REPLACE(SUBSTRING(@command, @start, @pos - @start), @replace_character, @literal) + @dbq;
+      SET @cmd += REPLACE(SUBSTRING(@command, @start, @pos - @start), @replace_character, @literal)
+        /* With default quoting, a [?] inside a string literal (odd number of quotes before it) still needs apostrophes doubled. */
+        + CASE WHEN @suppress_quotename = 0
+                AND (DATALENGTH(LEFT(@command, @pos - 1)) - DATALENGTH(REPLACE(LEFT(@command, @pos - 1), N'''', N''))) / 2 % 2 = 1
+               THEN REPLACE(@dbq, N'''', N'''''') ELSE @dbq END;
       SET @start = @pos + 3;
       SET @pos = CHARINDEX(@bracketed, @command, @start);
     END
