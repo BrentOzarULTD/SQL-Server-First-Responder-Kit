@@ -1197,7 +1197,7 @@ BEGIN
 							  FOR XML PATH (''), TYPE).value('.', 'nvarchar(max)'),
                              1,
                              2,
-                             '') + N' WITH NORECOVERY, REPLACE' + @BackupParameters + @MoveOption + NCHAR(13) + NCHAR(10);
+                             '') + N' WITH ' + CASE WHEN @StandbyMode = 1 AND @StandbyUndoPath IS NOT NULL THEN N'' ELSE N'NORECOVERY, ' END + N'REPLACE' + @BackupParameters + @MoveOption + NCHAR(13) + NCHAR(10);
         END;
 	    ELSE
 		BEGIN
@@ -1412,7 +1412,7 @@ BEGIN
 											 FOR XML PATH (''), TYPE).value('.', 'nvarchar(max)'),
 									   1,
 									   2,
-									   '' ) + N' WITH NORECOVERY, REPLACE' +  @BackupParameters + @MoveOption + NCHAR(13) + NCHAR(10);
+									   '' ) + N' WITH ' + CASE WHEN @StandbyMode = 1 AND @StandbyUndoPath IS NOT NULL THEN N'' ELSE N'NORECOVERY, ' END + N'REPLACE' + @BackupParameters + @MoveOption + NCHAR(13) + NCHAR(10);
 		END;
 		ELSE
 			SET @sql = N'RESTORE DATABASE ' + @RestoreDatabaseName + N' FROM ' + @DeviceType + N' = ''' + REPLACE(@CurrentBackupPathDiff, N'''', N'''''') + REPLACE(@LastDiffBackup, N'''', N'''''') + N''' WITH NORECOVERY' + @BackupParameters + @MoveOption + NCHAR(13) + NCHAR(10);
