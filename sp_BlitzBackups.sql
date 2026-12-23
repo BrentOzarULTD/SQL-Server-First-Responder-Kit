@@ -246,7 +246,7 @@ AS
         UNION ALL
         SELECT N'Result Set 2: Recoverability and 13-month size trend', N'IsBigLog',                       N'BIT (computed)',    N'1 when the average full backup exceeds 10 GB and average log size is >= 20% of the full size. Consider taking more frequent log backups.'
         UNION ALL
-        SELECT N'Result Set 2: Recoverability and 13-month size trend', N'[0] through [-12]',              N'DECIMAL(18,2)',     N'Average full backup size in MB for each of the last 13 calendar months. [0] = current month, [-1] = one month ago, etc. Only populated when @MSDBName = ''msdb''.'
+        SELECT N'Result Set 2: Recoverability and 13-month size trend', N'[0] through [-12]',              N'DECIMAL(18,2)',     N'Average total data file size in MB recorded by full backups for each of 13 calendar months. [0] = current month, [-1] = previous month, through [-12]. Only populated when @MSDBName = ''msdb''.'
         /* Result set 3: #Warnings - rules analysis findings */
 		UNION ALL
         SELECT N'Result Set 3: Warnings' AS [Result Set],
@@ -1169,12 +1169,15 @@ BEGIN
 								FROM ( SELECT b.database_name AS DatabaseName,
 											  b.database_guid AS DatabaseGUID,
 											  DATEDIFF(MONTH, SYSDATETIME(), b.backup_start_date) AS MonthsAgo ,
-											  CONVERT(DECIMAL(18, 2), AVG(bf.file_size / 1048576.0)) AS AvgSizeMB
+											  CONVERT(DECIMAL(18, 2), AVG(bf.data_mb)) AS AvgSizeMB
 										FROM ' + QUOTENAME(@MSDBName) + N'.dbo.backupset AS b 
-										INNER JOIN ' + QUOTENAME(@MSDBName) + N'.dbo.backupfile AS bf
+										INNER JOIN (SELECT backup_set_id, SUM(file_size) / 1048576.0 AS data_mb
+										            FROM ' + QUOTENAME(@MSDBName) + N'.dbo.backupfile
+										            WHERE file_type = ''D''
+										            GROUP BY backup_set_id) AS bf
 										ON b.backup_set_id = bf.backup_set_id
 										WHERE b.database_name NOT IN ( ''master'', ''msdb'', ''model'', ''tempdb'' )
-										AND bf.file_type = ''D''
+										AND b.type = ''D''
 										AND b.backup_start_date >= DATEADD(MONTH, DATEDIFF(MONTH, 0, SYSDATETIME()) - 12, 0)
 										AND b.backup_start_date <= SYSDATETIME()
 										GROUP BY b.database_name,
