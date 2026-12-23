@@ -246,7 +246,7 @@ AS
         UNION ALL
         SELECT N'Result Set 2: Recoverability and 13-month size trend', N'IsBigLog',                       N'BIT (computed)',    N'1 when the average full backup exceeds 10 GB and average log size is >= 20% of the full size. Consider taking more frequent log backups.'
         UNION ALL
-        SELECT N'Result Set 2: Recoverability and 13-month size trend', N'[0] through [-12]',              N'DECIMAL(18,2)',     N'Average full backup size in MB for each of the last 13 months relative to @StartTime. [0] = current month, [-1] = one month ago, etc. Only populated when @MSDBName = ''msdb''.'
+        SELECT N'Result Set 2: Recoverability and 13-month size trend', N'[0] through [-12]',              N'DECIMAL(18,2)',     N'Average full backup size in MB for each of the last 13 calendar months. [0] = current month, [-1] = one month ago, etc. Only populated when @MSDBName = ''msdb''.'
         /* Result set 3: #Warnings - rules analysis findings */
 		UNION ALL
         SELECT N'Result Set 3: Warnings' AS [Result Set],
@@ -1168,18 +1168,18 @@ BEGIN
 									p.[-12]
 								FROM ( SELECT b.database_name AS DatabaseName,
 											  b.database_guid AS DatabaseGUID,
-											  DATEDIFF(MONTH, @StartTime, b.backup_start_date) AS MonthsAgo ,
+											  DATEDIFF(MONTH, SYSDATETIME(), b.backup_start_date) AS MonthsAgo ,
 											  CONVERT(DECIMAL(18, 2), AVG(bf.file_size / 1048576.0)) AS AvgSizeMB
 										FROM ' + QUOTENAME(@MSDBName) + N'.dbo.backupset AS b 
 										INNER JOIN ' + QUOTENAME(@MSDBName) + N'.dbo.backupfile AS bf
 										ON b.backup_set_id = bf.backup_set_id
 										WHERE b.database_name NOT IN ( ''master'', ''msdb'', ''model'', ''tempdb'' )
 										AND bf.file_type = ''D''
-										AND b.backup_start_date >= DATEADD(YEAR, -1, @StartTime)
+										AND b.backup_start_date >= DATEADD(MONTH, DATEDIFF(MONTH, 0, SYSDATETIME()) - 12, 0)
 										AND b.backup_start_date <= SYSDATETIME()
 										GROUP BY b.database_name,
 												 b.database_guid,	
-												 DATEDIFF(mm, @StartTime, b.backup_start_date)
+												 DATEDIFF(MONTH, SYSDATETIME(), b.backup_start_date)
 									 ) AS bckstat PIVOT ( SUM(bckstat.AvgSizeMB) FOR bckstat.MonthsAgo IN ( [0], [-1], [-2], [-3], [-4], [-5], [-6], [-7], [-8], [-9], [-10], [-11], [-12] ) ) AS p
 								ORDER BY p.DatabaseName;
 								'
