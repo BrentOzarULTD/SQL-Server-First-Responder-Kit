@@ -829,7 +829,7 @@ BEGIN
 	INSERT INTO @PathItem
 	SELECT CASE WHEN RIGHT(PathItem, 1) IN ('\', '/') THEN PathItem
              WHEN CHARINDEX('/', PathItem) > 0 THEN PathItem + '/'
-             ELSE PathItem + '\' END FROM BackupPaths;
+             ELSE PathItem + '\' END FROM BackupPaths OPTION (MAXRECURSION 0); /* the path lists can hold more than 100 entries */
 
 	WHILE 1 = 1
 	BEGIN
@@ -1294,7 +1294,7 @@ BEGIN
 	INSERT INTO @PathItem
 	SELECT CASE WHEN RIGHT(PathItem, 1) IN ('\', '/') THEN PathItem
              WHEN CHARINDEX('/', PathItem) > 0 THEN PathItem + '/'
-             ELSE PathItem + '\' END FROM BackupPaths;
+             ELSE PathItem + '\' END FROM BackupPaths OPTION (MAXRECURSION 0); /* the path lists can hold more than 100 entries */
 
 	WHILE 1 = 1
 	BEGIN
@@ -1507,7 +1507,7 @@ BEGIN
 	INSERT INTO @PathItem
 	SELECT CASE WHEN RIGHT(PathItem, 1) IN ('\', '/') THEN PathItem
              WHEN CHARINDEX('/', PathItem) > 0 THEN PathItem + '/'
-             ELSE PathItem + '\' END FROM BackupPaths;
+             ELSE PathItem + '\' END FROM BackupPaths OPTION (MAXRECURSION 0); /* the path lists can hold more than 100 entries */
 
 	WHILE 1 = 1
 	BEGIN
