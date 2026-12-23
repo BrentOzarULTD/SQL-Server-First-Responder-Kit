@@ -5583,6 +5583,8 @@ BEGIN
     FROM #FRKObjects
     WHERE ObjectType = 'P' 
     AND ObjectSchemaName IS NOT NULL
+	/* Only call procedures the login is allowed to execute */
+    AND HAS_PERMS_BY_NAME(QUOTENAME(DatabaseName) + '.' + QUOTENAME(ObjectSchemaName) + '.' + QUOTENAME(ObjectName), N'OBJECT', N'EXECUTE') = 1
     ;
     IF(@Debug in (1,2))
     BEGIN
