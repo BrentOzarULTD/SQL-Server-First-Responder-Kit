@@ -624,7 +624,7 @@ For more info, visit http://FirstResponderKit.org
 			AND (@OmitLogin IS NULL OR login_name <> @OmitLogin)
 			AND (@LeadBlockers IS NULL OR (
 				EXISTS (SELECT 1 FROM #blocked AS blocked WHERE blocked.blocking_session_id = h.session_id)
-				AND (h.blocking_session_id IS NULL OR h.blocking_session_id = 0)
+				AND ISNULL(h.blocking_session_id, 0) IN (0, -4, -5) /* -4 and -5: waiting on a latch whose owner SQL Server can't name, not on a session we could kill instead */
 				AND NOT EXISTS (SELECT 1 FROM #blocked AS waiting WHERE waiting.session_id = h.session_id)
 			));
 		END;
@@ -648,7 +648,7 @@ For more info, visit http://FirstResponderKit.org
 	) blocked_stats
 	WHERE t.KillRecommended = 1
 	AND blocked_stats.cnt > 0
-	AND (t.blocking_session_id IS NULL OR t.blocking_session_id = 0)
+	AND ISNULL(t.blocking_session_id, 0) IN (0, -4, -5)
 	AND NOT EXISTS (SELECT 1 FROM #blocked AS waiting WHERE waiting.session_id = t.session_id)
 	AND (t.Reason IS NULL OR t.Reason = N'Targeted by @SPID parameter.');
 
