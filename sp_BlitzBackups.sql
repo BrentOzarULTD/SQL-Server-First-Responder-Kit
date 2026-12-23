@@ -1944,16 +1944,7 @@ END
 
 									RAISERROR(''Starting insert loop'', 0, 1) WITH NOWAIT;
 
-									WHILE EXISTS (
-												SELECT 1
-												FROM msdb.dbo.backupset b
-												WHERE NOT EXISTS (
-													SELECT 1 
-													FROM ' + QUOTENAME(@WriteBackupsToListenerName) + N'.' + QUOTENAME(@WriteBackupsToDatabaseName) + N'.dbo.backupset b2
-													WHERE b.backup_set_uuid = b2.backup_set_uuid
-													AND b2.backup_start_date >= @StartDate
-																)
-												)
+									WHILE @StartDate IS NOT NULL
 									BEGIN
 										
 									SET @msg = N''Inserting data for '' + CONVERT(NVARCHAR(30), @StartDate) + '' through '' +  + CONVERT(NVARCHAR(30), @StartDateNext) + ''.''
@@ -1998,11 +1989,20 @@ END
 								SET @msg = N''Inserted '' + CONVERT(NVARCHAR(30), @RC) + '' rows for ''+ CONVERT(NVARCHAR(30), @StartDate) + '' through '' + CONVERT(NVARCHAR(30), @StartDateNext) + ''.''
 								RAISERROR(@msg, 0, 1) WITH NOWAIT
 								 
-								 SET @StartDate = @StartDateNext;
+								 /* Jump straight to the next backup that still needs to move, instead of walking every empty 10-minute window. */
+								 SELECT @StartDate = MIN(b.backup_start_date)
+								 FROM msdb.dbo.backupset b
+								 WHERE b.backup_start_date >= @StartDateNext
+								 AND NOT EXISTS (
+										SELECT 1
+										FROM ' + QUOTENAME(@WriteBackupsToListenerName) + N'.' + QUOTENAME(@WriteBackupsToDatabaseName) + N'.dbo.backupset b2
+										WHERE b.backup_set_uuid = b2.backup_set_uuid
+										AND b2.backup_start_date >= @StartDateNext
+										);
 								 SET @StartDateNext = DATEADD(MINUTE, 10, @StartDate);
 
 								 IF
-									( @StartDate > SYSDATETIME() )
+									( @StartDate IS NULL )
 										BEGIN
 											
 											SET @msg = N''No more data to move, exiting.''
