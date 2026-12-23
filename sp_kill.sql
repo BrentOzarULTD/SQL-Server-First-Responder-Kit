@@ -121,7 +121,7 @@ Parameters:
     Sort order for kill recommendations: duration, cpu, reads, writes, tempdb, transactions.
 
   @SPIDState VARCHAR(1) = NULL
-    S = only sleeping sessions, R = only running sessions.
+    S = only sleeping sessions, R = only sessions with an executing request (running, runnable, or suspended).
 
   @OmitLogin NVARCHAR(256) = NULL
     Exclude sessions belonging to this login from kill recommendations.
@@ -540,7 +540,7 @@ For more info, visit http://FirstResponderKit.org
 		SELECT ROW_NUMBER() OVER (PARTITION BY session_id ORDER BY
 			CASE WHEN [status] = 'rollback' THEN 0 ELSE 1 END,
 			CASE WHEN (@DatabaseName IS NULL OR database_name = @DatabaseName)
-				AND (@SPIDState IS NULL OR (@SPIDState = 'S' AND [status] = 'sleeping') OR (@SPIDState = 'R' AND [status] = 'running')) THEN 0 ELSE 1 END,
+				AND (@SPIDState IS NULL OR (@SPIDState = 'S' AND [status] = 'sleeping') OR (@SPIDState = 'R' AND start_time IS NOT NULL)) THEN 0 ELSE 1 END,
 			CASE WHEN blocking_session_id > 0 THEN 0 ELSE 1 END,
 			ISNULL(start_time, '99991231'), Id) AS rn
 		FROM #hitlist
@@ -618,7 +618,7 @@ For more info, visit http://FirstResponderKit.org
 			AND (@DatabaseName IS NULL OR database_name = @DatabaseName)
 			AND (@HostName IS NULL OR host_name = @HostName)
 			AND (@ReadOnly IS NULL OR is_read_only = 1)
-			AND (@SPIDState IS NULL OR (@SPIDState = 'S' AND [status] = 'sleeping') OR (@SPIDState = 'R' AND [status] = 'running'))
+			AND (@SPIDState IS NULL OR (@SPIDState = 'S' AND [status] = 'sleeping') OR (@SPIDState = 'R' AND start_time IS NOT NULL) /* has a request: running, runnable, or suspended */)
 			AND (@HasOpenTran IS NULL OR ISNULL(open_transaction_count, 0) > 0)
 			AND (@RequestsOlderThanSeconds IS NULL OR last_request_start_time <= DATEADD(SECOND, -@RequestsOlderThanSeconds, @DmvNow))
 			AND (@OmitLogin IS NULL OR login_name <> @OmitLogin)
