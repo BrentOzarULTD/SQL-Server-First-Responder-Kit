@@ -314,6 +314,12 @@ For more info, visit http://FirstResponderKit.org
 		END;
 	END;
 
+	/* Say so when the caller asked for logging that can't happen, rather than skipping it silently. */
+	IF @EmergencyMode IS NULL AND @OutputTableName IS NOT NULL
+		AND (@OutputDatabaseName IS NULL OR @OutputSchemaName IS NULL
+			OR NOT EXISTS (SELECT 1 FROM sys.databases WHERE QUOTENAME([name]) = @OutputDatabaseName))
+		RAISERROR('WARNING: results will NOT be logged. @OutputTableName was given, but @OutputDatabaseName or @OutputSchemaName is missing, or that database does not exist.', 0, 1) WITH NOWAIT;
+
 	/*-------------------------------------------------------
 	  Section 5: Temp Table Creation
 	-------------------------------------------------------*/
