@@ -1646,6 +1646,12 @@ BEGIN
 			JOIN sys.availability_group_listeners AS agl
 			ON ag.group_id = agl.group_id
 			WHERE name = @AGName;
+
+			IF @WriteBackupsToListenerName IS NULL
+			BEGIN
+				RAISERROR('No listener was found for availability group %s. Check @AGName, or pass @WriteBackupsToListenerName.', 16, 1, @AGName) WITH NOWAIT;
+				RETURN;
+			END
 		END
 
 END
