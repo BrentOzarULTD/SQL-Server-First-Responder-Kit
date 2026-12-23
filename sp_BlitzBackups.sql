@@ -1262,7 +1262,7 @@ RAISERROR('Rules analysis starting', 0, 1) WITH NOWAIT;
 								''Compatibility level changing'' AS [Finding],
 								''The database '' + QUOTENAME(b.database_name) + '' has changed compatibility levels '' + CONVERT(VARCHAR(10), COUNT(DISTINCT b.compatibility_level)) + '' times.'' AS [Warning]
 							FROM   ' + QUOTENAME(@MSDBName) + N'.dbo.backupset AS b
-							GROUP BY b.database_name
+							GROUP BY b.database_name, b.database_guid
 							HAVING COUNT(DISTINCT b.compatibility_level) > 2;' + @crlf;
 
 	IF @Debug = 1
@@ -1463,8 +1463,8 @@ IF @ProductVersionMajor >= 12
 	SET @StringToExecute =N'SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;' + @crlf;
 
 	SET @StringToExecute += N';WITH RecoveryHistory AS (
-		SELECT b.database_name, b.recovery_model,
-			LAG(b.recovery_model) OVER (PARTITION BY b.database_name ORDER BY b.backup_finish_date, b.backup_set_id) AS prev_recovery_model
+		SELECT b.database_name, b.database_guid, b.recovery_model,
+			LAG(b.recovery_model) OVER (PARTITION BY b.database_name, b.database_guid ORDER BY b.backup_finish_date, b.backup_set_id) AS prev_recovery_model
 		FROM ' + QUOTENAME(@MSDBName) + '.dbo.backupset AS b
 		WHERE b.recovery_model <> ''BULK-LOGGED''
 	)
@@ -1475,7 +1475,7 @@ IF @ProductVersionMajor >= 12
 		''Recovery model switched'' AS [Finding],
 		''The database '' + QUOTENAME(database_name) + '' has switched between the FULL and SIMPLE recovery models '' + CONVERT(VARCHAR(10), SUM(CASE WHEN prev_recovery_model IS NOT NULL AND recovery_model <> prev_recovery_model THEN 1 ELSE 0 END)) + '' times. This breaks the log chain and is generally a bad idea.'' AS [Warning]
 	FROM RecoveryHistory
-	GROUP BY database_name
+	GROUP BY database_name, database_guid
 	HAVING SUM(CASE WHEN prev_recovery_model IS NOT NULL AND recovery_model <> prev_recovery_model THEN 1 ELSE 0 END) > 0;' + @crlf;
 
 	IF @Debug = 1
