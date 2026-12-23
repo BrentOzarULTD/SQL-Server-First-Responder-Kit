@@ -338,6 +338,11 @@ CREATE TABLE #Backups
     LogCompressedSizeMBMax DECIMAL(18, 2)
 );
 
+/* The log backups counted in each recovery point, for the log totals and RTOWorstCaseMoreInfoQuery */
+CREATE TABLE #RTOLogBackups (id INT, backup_set_id INT, first_lsn NUMERIC(25, 0), last_lsn NUMERIC(25, 0),
+    backup_start_date DATETIME, backup_finish_date DATETIME, backup_size NUMERIC(20, 0),
+    BaseLSN NUMERIC(25, 0), EndpointLSN NUMERIC(25, 0), PriorMaxLastLSN NUMERIC(25, 0));
+
 CREATE TABLE #RTORecoveryPoints
 (
     id INT IDENTITY(1, 1),
@@ -886,7 +891,7 @@ RAISERROR('Get time & size totals for logs', 0, 1) WITH NOWAIT;
 
 	SET @StringToExecute += N'
 							WITH LogIntervals AS (
-    SELECT rp.id,bLog.backup_start_date,bLog.backup_finish_date,bLog.backup_size,bLog.first_lsn,bLog.last_lsn,
+    SELECT rp.id,bLog.backup_set_id,bLog.backup_start_date,bLog.backup_finish_date,bLog.backup_size,bLog.first_lsn,bLog.last_lsn,
         COALESCE(rp.diff_last_lsn,rp.full_last_lsn) AS BaseLSN,rp.log_last_lsn AS EndpointLSN,
         MAX(bLog.last_lsn) OVER (
             PARTITION BY rp.id
@@ -896,7 +901,12 @@ RAISERROR('Get time & size totals for logs', 0, 1) WITH NOWAIT;
     JOIN #RTOBackupSets bLog ON rp.database_guid=bLog.database_guid AND rp.database_name=bLog.database_name
         AND bLog.type=''L'' AND bLog.last_lsn>COALESCE(rp.diff_last_lsn,rp.full_last_lsn)
         AND bLog.last_lsn<=rp.log_last_lsn
-), LogTotals AS (
+)
+							INSERT INTO #RTOLogBackups (id, backup_set_id, first_lsn, last_lsn, backup_start_date, backup_finish_date, backup_size, BaseLSN, EndpointLSN, PriorMaxLastLSN)
+							SELECT id, backup_set_id, first_lsn, last_lsn, backup_start_date, backup_finish_date, backup_size, BaseLSN, EndpointLSN, PriorMaxLastLSN
+							FROM LogIntervals WHERE PriorMaxLastLSN IS NULL OR last_lsn>PriorMaxLastLSN;
+
+							WITH LogTotals AS (
     /* Histories with conflicting known forks were excluded above. Treat NULL fork
        metadata as unknown within the remaining single-fork estimate.
        Ordered running maximum removes contained intervals without a range self-join.
@@ -905,7 +915,7 @@ RAISERROR('Get time & size totals for logs', 0, 1) WITH NOWAIT;
                          AND MAX(last_lsn)=MAX(EndpointLSN)
                     THEN SUM(DATEDIFF(second,backup_start_date,backup_finish_date)) END AS log_time_seconds,
         SUM(backup_size) AS log_file_size,COUNT(*) AS log_backups
-    FROM LogIntervals WHERE PriorMaxLastLSN IS NULL OR last_lsn>PriorMaxLastLSN
+    FROM #RTOLogBackups
     GROUP BY id
 )
                                 UPDATE #RTORecoveryPoints
@@ -982,6 +992,26 @@ RAISERROR('Gathering RTO worst cases', 0, 1) WITH NOWAIT;
 	EXEC sys.sp_executesql @StringToExecute, N'@RestoreSpeedFullMBps INT, @RestoreSpeedDiffMBps INT, @RestoreSpeedLogMBps INT', @RestoreSpeedFullMBps, @RestoreSpeedDiffMBps, @RestoreSpeedLogMBps;
 
 
+
+/* Build the clickable query listing the backups in the worst-case restore chain */
+	UPDATE b
+	  SET RTOWorstCaseMoreInfoQuery = @MoreInfoHeader + N'SELECT * ' + @crlf
+	        + N' FROM ' + QUOTENAME(@MSDBName) + N'.dbo.backupset ' + @crlf
+	        + N' WHERE database_name = N''' + REPLACE(b.database_name, N'''', N'''''') + N''' ' + @crlf
+	        + N' AND database_guid = ''' + CAST(b.database_guid AS NVARCHAR(50)) + N''' ' + @crlf
+	        + N' AND (backup_set_id = ' + CAST(wc.full_backup_set_id AS NVARCHAR(20)) + @crlf
+	        + ISNULL(N'  OR backup_set_id = ' + CAST(wc.diff_backup_set_id AS NVARCHAR(20)) + @crlf, N'')
+	        + ISNULL(N'  OR backup_set_id IN (' + ids.list + N')' + @crlf, N'')
+	        + N' ) ORDER BY backup_finish_date;'
+	        + @MoreInfoFooter
+	FROM #Backups AS b
+	CROSS APPLY (SELECT TOP (1) rp.*
+	             FROM #RTORecoveryPoints AS rp
+	             WHERE rp.database_guid = b.database_guid AND rp.database_name = b.database_name
+	             ORDER BY rp.rto_worst_case_size_mb DESC, rp.full_last_lsn DESC) AS wc
+	OUTER APPLY (SELECT STRING_AGG(CAST(l.backup_set_id AS NVARCHAR(MAX)), N', ') WITHIN GROUP (ORDER BY l.first_lsn) AS list
+	             FROM #RTOLogBackups AS l
+	             WHERE l.id = wc.id) AS ids;
 
 /*Populating Recoverability*/
 
