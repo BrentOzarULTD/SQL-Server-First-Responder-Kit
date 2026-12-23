@@ -1405,15 +1405,22 @@ IF @ProductVersionMajor >= 12
 								100 AS [Priority],
 								b.database_name AS [Database Name],
 								''Encrypted backups'' AS [Finding],
-								''The database '' + QUOTENAME(b.database_name) + '' has had '' + CONVERT(VARCHAR(10), COUNT(*)) + '' '' + b.encryptor_type + '' backups, and the last time a certificate was backed up is '
+								''The database '' + QUOTENAME(b.database_name) + '' has had '' + CONVERT(VARCHAR(10), COUNT(*)) + '' '' + b.encryptor_type + '' backups, and '' + '
 								+ CASE WHEN LOWER(@MSDBName) <> N'msdb'
-									THEN + N'...well, that information is on another server, anyway.'' AS [Warning]'
-									ELSE + CONVERT(VARCHAR(30), (SELECT MAX(c.pvt_key_last_backup_date) FROM sys.certificates AS c WHERE c.name NOT LIKE '##%')) + N'.'' AS [Warning]'
+									THEN N'''the last time the certificate was backed up is...well, that information is on another server, anyway.'' AS [Warning]'
+									/* One row per database and certificate, so one database's healthy certificate can't hide another's missing one. */
+									ELSE N'CASE WHEN b.encryptor_type NOT LIKE ''CERTIFICATE%'' THEN ''they need that same key to be restored. Make sure it is available on the server you would restore to.''
+									     WHEN c.thumbprint IS NULL THEN ''the certificate they need is no longer on this server. Without that certificate and its private key, these backups cannot be restored.''
+									     WHEN c.pvt_key_last_backup_date IS NULL THEN ''the certificate '' + QUOTENAME(c.name) + '' has never been backed up. Without it and its private key, these backups cannot be restored on another server.''
+									     ELSE ''the last time the certificate '' + QUOTENAME(c.name) + '' was backed up is '' + CONVERT(NVARCHAR(30), c.pvt_key_last_backup_date, 120) + ''.'' END AS [Warning]'
 									END + 
 							N'
-							FROM   ' + QUOTENAME(@MSDBName) + N'.dbo.backupset AS b
+							FROM   ' + QUOTENAME(@MSDBName) + N'.dbo.backupset AS b'
+							+ CASE WHEN LOWER(@MSDBName) <> N'msdb' THEN N'' ELSE N'
+							LEFT JOIN master.sys.certificates AS c ON c.thumbprint = b.encryptor_thumbprint' END + N'
 							WHERE b.encryptor_type IS NOT NULL
-							GROUP BY b.database_name, b.encryptor_type;' + @crlf;
+							GROUP BY b.database_name, b.encryptor_type'
+							+ CASE WHEN LOWER(@MSDBName) <> N'msdb' THEN N'' ELSE N', b.encryptor_thumbprint, c.thumbprint, c.name, c.pvt_key_last_backup_date' END + N';' + @crlf;
 
 	IF @Debug = 1
 		PRINT @StringToExecute;
