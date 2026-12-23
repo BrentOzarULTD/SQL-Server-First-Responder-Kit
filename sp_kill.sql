@@ -222,8 +222,8 @@ For more info, visit http://FirstResponderKit.org
 		SET @HasLiveQueryPlan = 1;
 
 	/* Build @ParametersUsed string (escape single quotes in all string params) */
-	SET @ParametersUsed = N'EXEC sp_kill';
-	IF @ExecuteKills <> 'N' SET @ParametersUsed = @ParametersUsed + N' @ExecuteKills = ''' + REPLACE(@ExecuteKills, N'''', N'''''') + N'''';
+	/* Always list @ExecuteKills first so every later parameter can start with a comma. */
+	SET @ParametersUsed = N'EXEC sp_kill @ExecuteKills = ''' + REPLACE(ISNULL(@ExecuteKills, 'N'), N'''', N'''''') + N'''';
 	IF @SPID IS NOT NULL SET @ParametersUsed = @ParametersUsed + N', @SPID = ' + CAST(@SPID AS NVARCHAR(10));
 	IF @LoginName IS NOT NULL SET @ParametersUsed = @ParametersUsed + N', @LoginName = N''' + REPLACE(@LoginName, N'''', N'''''') + N'''';
 	IF @AppName IS NOT NULL SET @ParametersUsed = @ParametersUsed + N', @AppName = N''' + REPLACE(@AppName, N'''', N'''''') + N'''';
