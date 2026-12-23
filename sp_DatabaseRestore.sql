@@ -979,7 +979,7 @@ BEGIN
 			    We can and find all related files with the same timestamp but different index.
 			    This option is simpler and requires less changes to this procedure */
 
-    IF @LastFullBackup IS NULL
+    IF NULLIF(@LastFullBackup, N'') IS NULL /* the variable starts as an empty string, not NULL */
     BEGIN
         RAISERROR('No backups for "%s" found in "%s"', 16, 1, @Database, @BackupPathFull) WITH NOWAIT;
         RETURN;
