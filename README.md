@@ -694,7 +694,7 @@ Parameters for targeting sessions:
 * @HostName - kill sessions from this host.
 * @LeadBlockers = 'Y' - kill only lead blockers (sessions blocking others but not blocked themselves).
 * @ReadOnly = 'Y' - only kill read-only queries (SELECTs with no writes).
-* @SPIDState - 'S' for sleeping sessions only, 'R' for running only, NULL for both (default).
+* @SPIDState - 'S' for sleeping sessions only, 'R' for sessions with an executing request (running, runnable, or suspended), NULL for both (default).
 * @HasOpenTran = 'Y' - only target sessions with open transactions. Combine with @SPIDState = 'S' to catch sleeping sessions with forgotten transactions.
 * @RequestsOlderThanSeconds - only target sessions whose last request started at least this many seconds ago.
 * @OmitLogin - exclude sessions belonging to this login from kill recommendations.
