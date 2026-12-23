@@ -1199,7 +1199,14 @@ BEGIN
 		END;
 
 		IF @Debug IN (0, 1) AND @Execute = 'Y'
+		BEGIN
 			EXECUTE @sql = [dbo].[CommandExecute] @DatabaseContext=N'master', @Command = @sql, @CommandType = 'RESTORE DATABASE', @Mode = 1, @DatabaseName = @UnquotedRestoreDatabaseName, @LogToTable = 'Y', @Execute = 'Y';
+			IF ISNULL(@sql, N'1') <> N'0' /* CommandExecute returns the error number, or 0 for success */
+			BEGIN
+				RAISERROR('The full restore of %s failed, so sp_DatabaseRestore is stopping. No later steps (logs, recovery, CHECKDB, DROP) were run.', 16, 1, @RestoreDatabaseName) WITH NOWAIT;
+				RETURN;
+			END;
+		END;
 
 		-- We already loaded #Headers above
 
@@ -1400,7 +1407,14 @@ BEGIN
 			PRINT @sql;
 		END;
 		IF @Debug IN (0, 1) AND @Execute = 'Y'
+		BEGIN
 			EXECUTE @sql = [dbo].[CommandExecute] @DatabaseContext=N'master', @Command = @sql, @CommandType = 'RESTORE DATABASE', @Mode = 1, @DatabaseName = @UnquotedRestoreDatabaseName, @LogToTable = 'Y', @Execute = 'Y';
+			IF ISNULL(@sql, N'1') <> N'0' /* CommandExecute returns the error number, or 0 for success */
+			BEGIN
+				RAISERROR('The differential restore of %s failed, so sp_DatabaseRestore is stopping. No later steps (logs, recovery, CHECKDB, DROP) were run.', 16, 1, @RestoreDatabaseName) WITH NOWAIT;
+				RETURN;
+			END;
+		END;
 
 		--get the backup completed data so we can apply tlogs from that point forwards
 		SET @sql = REPLACE(@HeadersSQL, N'{Path}', REPLACE(@CurrentBackupPathDiff + @LastDiffBackup, N'''', REPLICATE(N'''', 4)));
