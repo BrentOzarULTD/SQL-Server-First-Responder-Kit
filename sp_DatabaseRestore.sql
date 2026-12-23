@@ -1729,7 +1729,8 @@ SELECT BackupPath,BackupFile,DENSE_RANK() OVER (ORDER BY REPLACE( RIGHT( REPLACE
 FROM @FileList
 WHERE BackupFile IS NOT NULL
 AND (@IsS3 = 1 /* already filtered by database and backup type from msdb */
-	OR (BackupFile LIKE N'%.trn' AND BackupFile LIKE N'%' + @Database + N'%'));
+	/* CHARINDEX, not LIKE, so a name like DB[1] is matched literally; LOWER so .TRN still counts on case-sensitive servers */
+	OR (LOWER(BackupFile) LIKE N'%.trn' AND CHARINDEX(@Database, BackupFile) > 0));
 
 -- Loop through all the files for the database
 	WHILE 1 = 1
