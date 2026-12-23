@@ -1648,7 +1648,7 @@ BEGIN
 			FROM msdb.dbo.restorehistory AS rhFull
 			WHERE rhFull.destination_database_name = @UnquotedRestoreDatabaseName
 			AND rhFull.restore_type = 'D'), 0)
-		AND bf.physical_device_name = (fl.BackupPath + fl.BackupFile) COLLATE DATABASE_DEFAULT
+		AND bf.physical_device_name = (fl.BackupPath + fl.BackupFile) COLLATE Latin1_General_BIN2 /* binary: Linux paths and S3 keys are case-sensitive */
 	);
 
 	SET @LogsSkipped = @@ROWCOUNT;
