@@ -673,12 +673,14 @@ IF NOT @MaxTransferSize IS NULL
 BEGIN
 	IF @MaxTransferSize > 4194304 AND @IsS3 = 0 -- S3: S3 has its own ceiling, checked in the S3 block above
 	BEGIN
-		RAISERROR('@MaxTransferSize can not be greater then 4194304', 0, 1) WITH NOWAIT;
+		RAISERROR('@MaxTransferSize can not be greater than 4194304', 16, 1) WITH NOWAIT;
+		RETURN;
 	END
 
-	IF @MaxTransferSize % 64 <> 0
+	IF @MaxTransferSize < 65536 OR @MaxTransferSize % 65536 <> 0
 	BEGIN
-		RAISERROR('@MaxTransferSize has to be a multiple of 65536', 0, 1) WITH NOWAIT;
+		RAISERROR('@MaxTransferSize has to be a multiple of 65536', 16, 1) WITH NOWAIT;
+		RETURN;
 	END
 END;
 
@@ -686,7 +688,8 @@ IF NOT @BlockSize IS NULL
 BEGIN
 	IF @BlockSize NOT IN (512, 1024, 2048, 4096, 8192, 16384, 32768, 65536)
 	BEGIN
-		RAISERROR('Supported values for @BlockSize are 512, 1024, 2048, 4096, 8192, 16384, 32768, and 65536', 0, 1) WITH NOWAIT;
+		RAISERROR('Supported values for @BlockSize are 512, 1024, 2048, 4096, 8192, 16384, 32768, and 65536', 16, 1) WITH NOWAIT;
+		RETURN;
 	END
 END
 
