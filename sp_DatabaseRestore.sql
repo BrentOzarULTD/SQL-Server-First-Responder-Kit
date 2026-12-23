@@ -1702,44 +1702,34 @@ BEGIN
 			RAISERROR('@StopAt is the end time of a FULL backup, no log files will be restored.', 0, 1) WITH NOWAIT;
 		END
 	END
-	ELSE
-	BEGIN
-		DECLARE @ExtraLogFile NVARCHAR(255)
-		SELECT TOP 1 @ExtraLogFile = fl.BackupFile
+	/* Keep logs up to @StopAt, plus the first backup after it (all stripes), because that one contains @StopAt.
+	   Work that out separately for each file name prefix, so another database's log can't take this database's place. */
+	;WITH Logs AS (
+		SELECT fl.BackupFile, base.BaseName, ts.LogTime
 		FROM @FileList AS fl
-		WHERE BackupFile LIKE N'%.trn'
-		AND BackupFile LIKE N'%' + @Database + N'%'
-		AND REPLACE( RIGHT( REPLACE( fl.BackupFile, RIGHT( fl.BackupFile, CASE WHEN PATINDEX( '%[_]%', REVERSE( fl.BackupFile ) ) <= 7 THEN PATINDEX( '%[_]%', REVERSE( fl.BackupFile ) ) ELSE CHARINDEX( '.', REVERSE( fl.BackupFile ) ) END ), '' ), 16 ), '_', '' ) > @StopAt
-		ORDER BY BackupFile;
-	END
-
-	IF @ExtraLogFile IS NULL
-	BEGIN
-		DELETE fl
-		FROM @FileList AS fl
-		WHERE BackupFile LIKE N'%.trn'
-		AND BackupFile LIKE N'%' + @Database + N'%'
-		AND REPLACE( RIGHT( REPLACE( fl.BackupFile, RIGHT( fl.BackupFile, CASE WHEN PATINDEX( '%[_]%', REVERSE( fl.BackupFile ) ) <= 7 THEN PATINDEX( '%[_]%', REVERSE( fl.BackupFile ) ) ELSE CHARINDEX( '.', REVERSE( fl.BackupFile ) ) END ), '' ), 16 ), '_', '' ) > @StopAt;
-	END
-	ELSE
-	BEGIN
-		-- If this is a split backup, @ExtraLogFile contains only the first split backup file, either _1.trn or _01.trn
-		-- Change @ExtraLogFile to the max split backup file, then delete all log files greater than this
-		SET @ExtraLogFile = REPLACE(REPLACE(@ExtraLogFile, '_1.trn', '_9.trn'), '_01.trn', '_64.trn')
-
-		DELETE fl
-		FROM @FileList AS fl
-		WHERE BackupFile LIKE N'%.trn'
-		AND BackupFile LIKE N'%' + @Database + N'%'
-		AND fl.BackupFile >	@ExtraLogFile
-	END
+		CROSS APPLY (SELECT REPLACE( fl.BackupFile, RIGHT( fl.BackupFile, CASE WHEN PATINDEX( '%[_]%', REVERSE( fl.BackupFile ) ) <= 7 THEN PATINDEX( '%[_]%', REVERSE( fl.BackupFile ) ) ELSE CHARINDEX( '.', REVERSE( fl.BackupFile ) ) END ), '' ) AS BaseName) AS base
+		CROSS APPLY (SELECT REPLACE( RIGHT( base.BaseName, 16 ), '_', '' ) AS LogTime) AS ts
+		WHERE fl.BackupFile LIKE N'%.trn'
+		AND fl.BackupFile LIKE N'%' + @Database + N'%'
+	), Ranked AS (
+		SELECT LogTime,
+			MIN(CASE WHEN LogTime > @StopAt THEN LogTime END) OVER (PARTITION BY LEFT(BaseName, LEN(BaseName + N'x') - 1 - LEN(RIGHT(BaseName, 16)))) AS FirstLogAfterStopAt
+		FROM Logs
+	)
+	DELETE Ranked
+	WHERE LogTime > @StopAt
+	AND (LogTime > FirstLogAfterStopAt OR @BackupDateTime = @StopAt);
 END
 
 
  -- Group Ordering based on Backup File Name excluding Index {#} to construct coma separated string in "Restore Log" Command
-SELECT BackupPath,BackupFile,DENSE_RANK() OVER (ORDER BY REPLACE( RIGHT( REPLACE( BackupFile, RIGHT( BackupFile, CASE WHEN PATINDEX( '%[_]%', REVERSE( BackupFile ) ) <= 7 THEN PATINDEX( '%[_]%', REVERSE( BackupFile ) ) ELSE CHARINDEX( '.', REVERSE( BackupFile ) ) END ), '' ), 16 ), '_', '' )) AS DenseRank INTO #SplitLogBackups
+SELECT BackupPath,BackupFile,DENSE_RANK() OVER (ORDER BY REPLACE( RIGHT( REPLACE( BackupFile, RIGHT( BackupFile, CASE WHEN PATINDEX( '%[_]%', REVERSE( BackupFile ) ) <= 7 THEN PATINDEX( '%[_]%', REVERSE( BackupFile ) ) ELSE CHARINDEX( '.', REVERSE( BackupFile ) ) END ), '' ), 16 ), '_', '' ),
+	/* same timestamp, different base name = a different backup, not another stripe */
+	REPLACE( BackupFile, RIGHT( BackupFile, CASE WHEN PATINDEX( '%[_]%', REVERSE( BackupFile ) ) <= 7 THEN PATINDEX( '%[_]%', REVERSE( BackupFile ) ) ELSE CHARINDEX( '.', REVERSE( BackupFile ) ) END ), '' )) AS DenseRank INTO #SplitLogBackups
 FROM @FileList
-WHERE BackupFile IS NOT NULL;
+WHERE BackupFile IS NOT NULL
+AND (@IsS3 = 1 /* already filtered by database and backup type from msdb */
+	OR (BackupFile LIKE N'%.trn' AND BackupFile LIKE N'%' + @Database + N'%'));
 
 -- Loop through all the files for the database
 	WHILE 1 = 1
@@ -1762,10 +1752,12 @@ WHERE BackupFile IS NOT NULL;
 
 			EXECUTE (@sql);
 
+			SELECT @LogFirstLSN = NULL, @LogLastLSN = NULL;
 			SELECT TOP 1 @LogFirstLSN = CAST(FirstLSN AS NUMERIC(25, 0)),
 				   @LogLastLSN = CAST(LastLSN AS NUMERIC(25, 0))
 			FROM #Headers
-			WHERE BackupType = 2;
+			WHERE BackupType = 2
+			AND DatabaseName = @Database;
 
 			IF (@ContinueLogs = 0 AND @LogFirstLSN <= @FullLastLSN AND @FullLastLSN <= @LogLastLSN AND @RestoreDiff = 0) OR (@ContinueLogs = 1 AND @LogFirstLSN <= @DatabaseLastLSN AND @DatabaseLastLSN < @LogLastLSN AND @RestoreDiff = 0)
 				SET @i = 2;
