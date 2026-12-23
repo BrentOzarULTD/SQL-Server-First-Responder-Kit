@@ -433,7 +433,27 @@ OPTION (MAXRECURSION 0);
 
       IF 1 IN (@print_command, @print_command_only)
       BEGIN
-        PRINT N'/* For ' + @thisdb + ': */' + @cr + @cr + @cmd + @cr + @cr;
+        PRINT N'/* For ' + @thisdb + N': */' + @cr;
+        /* PRINT truncates at 4,000 characters, so print in chunks, breaking at a line feed or else a space. */
+        DECLARE @printpos int = 1, @printlen int, @wrapped bit = 0, @chunk nvarchar(4000);
+        WHILE @printpos <= DATALENGTH(@cmd) / 2
+        BEGIN
+          /* A binary collation keeps positions in the same units as DATALENGTH, even in _SC collation databases. */
+          SET @chunk = SUBSTRING(@cmd COLLATE Latin1_General_BIN2, @printpos, 4000);
+          SET @printlen = 4000;
+          IF DATALENGTH(@cmd) / 2 - @printpos >= 4000
+          BEGIN
+            IF CHARINDEX(NCHAR(10), @chunk COLLATE Latin1_General_BIN2) = 0 SET @wrapped = 1;
+            SET @printlen = COALESCE(4001 - NULLIF(CHARINDEX(NCHAR(10), REVERSE(@chunk COLLATE Latin1_General_BIN2)), 0),
+                                     4001 - NULLIF(CHARINDEX(N' ', REVERSE(@chunk COLLATE Latin1_General_BIN2)), 0), 4000);
+          END;
+          PRINT CASE WHEN SUBSTRING(@chunk COLLATE Latin1_General_BIN2, @printlen, 1) = NCHAR(10)
+                     THEN LEFT(@chunk COLLATE Latin1_General_BIN2, @printlen - 1) ELSE LEFT(@chunk COLLATE Latin1_General_BIN2, @printlen) END;
+          SET @printpos += @printlen;
+        END;
+        IF @wrapped = 1
+          PRINT N'/* WARNING: the command above has a line over 4,000 characters, which PRINT had to split. Rejoin it before running it: a split inside a comment, string, or name changes what it does. */';
+        PRINT @cr;
       END
 
       IF COALESCE(@print_command_only,0) = 0
