@@ -14,9 +14,9 @@ GO
 ALTER PROCEDURE [dbo].[sp_DatabaseRestore]
     @Database NVARCHAR(128) = NULL,
     @RestoreDatabaseName NVARCHAR(128) = NULL,
-    @BackupPathFull NVARCHAR(260) = NULL,
-    @BackupPathDiff NVARCHAR(260) = NULL,
-    @BackupPathLog NVARCHAR(260) = NULL,
+    @BackupPathFull NVARCHAR(4000) = NULL,
+    @BackupPathDiff NVARCHAR(4000) = NULL,
+    @BackupPathLog NVARCHAR(4000) = NULL,
     @MoveFiles BIT = 1,
     @MoveDataDrive NVARCHAR(260) = NULL,
     @MoveLogDrive NVARCHAR(260) = NULL,
@@ -328,7 +328,7 @@ DECLARE @FileListSimple TABLE (
 );
 
 DECLARE @FileList TABLE (
-	BackupPath NVARCHAR(255) NULL,
+	BackupPath NVARCHAR(512) NULL,
     BackupFile NVARCHAR(255) NULL
 );
 
@@ -808,7 +808,7 @@ SET @HeadersSQL += N'EXEC (''RESTORE HEADERONLY FROM ' + @DeviceType + N'=''''{P
 
 IF @BackupPathFull IS NOT NULL
 BEGIN
-	DECLARE @CurrentBackupPathFull NVARCHAR(255);
+	DECLARE @CurrentBackupPathFull NVARCHAR(512);
 
 	 -- Split CSV string logic has taken from Ola Hallengren's :)
 	WITH BackupPaths (
