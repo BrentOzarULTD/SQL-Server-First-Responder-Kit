@@ -515,6 +515,38 @@ For more info, visit http://FirstResponderKit.org
 		RAISERROR(@msg, 0, 1) WITH NOWAIT;
 	END;
 
+	/* MARS sessions have several connections and requests, which the joins above multiply into duplicate rows.
+	   Before collapsing to one row per session, save who blocks whom, and combine what the filters need from every request. */
+	SELECT session_id, blocking_session_id, MAX(ISNULL(wait_time_ms, 0)) AS wait_time_ms
+	INTO #blocked
+	FROM #hitlist
+	WHERE blocking_session_id > 0
+	GROUP BY session_id, blocking_session_id;
+
+	UPDATE h
+	SET is_read_only = a.is_read_only,
+		open_transaction_count = a.open_transaction_count
+	FROM #hitlist AS h
+	JOIN (
+		SELECT session_id, MIN(CAST(is_read_only AS TINYINT)) AS is_read_only, MAX(open_transaction_count) AS open_transaction_count
+		FROM #hitlist
+		GROUP BY session_id
+		HAVING COUNT(*) > 1
+	) AS a ON a.session_id = h.session_id;
+
+	/* KILL works on the whole session, so keep one row each: rolling back first, then a request that matches the
+	   request-level filters (so a matching sibling isn't thrown away), then blocked, then the oldest request. */
+	WITH dupes AS (
+		SELECT ROW_NUMBER() OVER (PARTITION BY session_id ORDER BY
+			CASE WHEN [status] = 'rollback' THEN 0 ELSE 1 END,
+			CASE WHEN (@DatabaseName IS NULL OR database_name = @DatabaseName)
+				AND (@SPIDState IS NULL OR (@SPIDState = 'S' AND [status] = 'sleeping') OR (@SPIDState = 'R' AND [status] = 'running')) THEN 0 ELSE 1 END,
+			CASE WHEN blocking_session_id > 0 THEN 0 ELSE 1 END,
+			ISNULL(start_time, '99991231'), Id) AS rn
+		FROM #hitlist
+	)
+	DELETE dupes WHERE rn > 1;
+
 	/* Azure DMV timestamps stay UTC even when the session uses a local time zone. */
 	DECLARE @DmvNow DATETIME = CASE WHEN @AzureSQLDB = 1 THEN GETUTCDATE() ELSE GETDATE() END;
 
@@ -591,8 +623,9 @@ For more info, visit http://FirstResponderKit.org
 			AND (@RequestsOlderThanSeconds IS NULL OR last_request_start_time <= DATEADD(SECOND, -@RequestsOlderThanSeconds, @DmvNow))
 			AND (@OmitLogin IS NULL OR login_name <> @OmitLogin)
 			AND (@LeadBlockers IS NULL OR (
-				EXISTS (SELECT 1 FROM #hitlist blocked WHERE blocked.blocking_session_id = h.session_id)
+				EXISTS (SELECT 1 FROM #blocked AS blocked WHERE blocked.blocking_session_id = h.session_id)
 				AND (h.blocking_session_id IS NULL OR h.blocking_session_id = 0)
+				AND NOT EXISTS (SELECT 1 FROM #blocked AS waiting WHERE waiting.session_id = h.session_id)
 			));
 		END;
 	END; /* End of filter logic */
@@ -610,12 +643,13 @@ For more info, visit http://FirstResponderKit.org
 		SELECT
 			COUNT(*) AS cnt,
 			MAX(ISNULL(blocked.wait_time_ms, 0)) AS max_wait_time_ms
-		FROM #hitlist blocked
+		FROM #blocked AS blocked
 		WHERE blocked.blocking_session_id = t.session_id
 	) blocked_stats
 	WHERE t.KillRecommended = 1
 	AND blocked_stats.cnt > 0
 	AND (t.blocking_session_id IS NULL OR t.blocking_session_id = 0)
+	AND NOT EXISTS (SELECT 1 FROM #blocked AS waiting WHERE waiting.session_id = t.session_id)
 	AND (t.Reason IS NULL OR t.Reason = N'Targeted by @SPID parameter.');
 
 	/* Sleeping with open transactions */
