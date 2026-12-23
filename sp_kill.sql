@@ -511,7 +511,7 @@ For more info, visit http://FirstResponderKit.org
 
 	IF @Debug = 1
 	BEGIN
-		SET @msg = N'Collected ' + CAST(@@ROWCOUNT AS NVARCHAR(10)) + N' sessions.';
+		SELECT @msg = N'Collected ' + CAST(COUNT(DISTINCT session_id) AS NVARCHAR(10)) + N' sessions.' FROM #hitlist;
 		RAISERROR(@msg, 0, 1) WITH NOWAIT;
 	END;
 
