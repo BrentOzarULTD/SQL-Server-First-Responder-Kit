@@ -549,8 +549,8 @@ EXEC sys.sp_executesql @StringToExecute,N'@StartTime datetime2',@StartTime;
             + N' FROM ' + QUOTENAME(@MSDBName) + '.dbo.backupset ' + @crlf
             + N' WHERE database_name = N''' + REPLACE(database_name, N'''', N'''''') + N''' ' + @crlf
             + N' AND database_guid = ''' + CAST(database_guid AS NVARCHAR(50)) + ''' ' + @crlf
-            + N' AND backup_finish_date >= DATEADD(hh, -2, ''' + CAST(CONVERT(DATETIME, RPOWorstCaseBackupSetPriorFinishTime, 102) AS NVARCHAR(100)) + ''') ' + @crlf
-            + N' AND backup_finish_date <= DATEADD(hh, 2, ''' + CAST(CONVERT(DATETIME, RPOWorstCaseBackupSetPriorFinishTime, 102) AS NVARCHAR(100)) + ''') ' + @crlf
+            + N' AND backup_finish_date >= DATEADD(hh, -2, ''' + CONVERT(NVARCHAR(30), RPOWorstCaseBackupSetPriorFinishTime, 126) + ''') ' + @crlf
+            + N' AND backup_finish_date <= DATEADD(hh, 2, ''' + CONVERT(NVARCHAR(30), ISNULL(RPOWorstCaseBackupSetFinishTime, GETDATE()), 126) + ''') ' + @crlf
             + N' ORDER BY backup_finish_date;'
             + @MoreInfoFooter;
 
