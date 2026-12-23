@@ -284,10 +284,10 @@ BEGIN
 END;
 
 BEGIN TRY
-DECLARE @CurrentDatabaseContext AS VARCHAR(128) = (SELECT DB_NAME());
-DECLARE @CommandExecuteCheck VARCHAR(400);
+DECLARE @CurrentDatabaseContext AS NVARCHAR(258) = QUOTENAME(DB_NAME());
+DECLARE @CommandExecuteCheck NVARCHAR(1000);
 
-SET @CommandExecuteCheck = 'IF NOT EXISTS (SELECT name FROM ' +@CurrentDatabaseContext+'.sys.objects WHERE type = ''P'' AND name = ''CommandExecute'')
+SET @CommandExecuteCheck = N'IF NOT EXISTS (SELECT name FROM ' +@CurrentDatabaseContext+'.sys.objects WHERE type = ''P'' AND name = ''CommandExecute'')
 BEGIN
 	RAISERROR (''DatabaseRestore requires the CommandExecute stored procedure from the OLA Hallengren Maintenance solution, are you using the correct database?'', 15, 1);
 	RETURN;
