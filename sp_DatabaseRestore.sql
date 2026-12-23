@@ -1467,10 +1467,14 @@ BEGIN
 		WHERE BackupType = 5;
 	END;
 
-	IF @DiffLastLSN IS NULL
-	BEGIN
-		SET @DiffLastLSN=@FullLastLSN
-	END
+END
+
+/* No differential was restored, so the log chain starts at the full backup. */
+IF @DiffLastLSN IS NULL
+BEGIN
+	IF @RestoreDiff = 1 AND @BackupPathDiff IS NULL AND @ContinueLogs = 0
+		RAISERROR('@RestoreDiff = 1, but @BackupPathDiff is NULL. Continuing without a differential backup.', 0, 1) WITH NOWAIT;
+	SET @DiffLastLSN=@FullLastLSN
 END
 
 
