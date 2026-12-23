@@ -376,14 +376,45 @@ OPTION (MAXRECURSION 0);
             /* [?] is already bracketed, so swap the whole token for the quoted name in both quoting modes. */
             @pos int = CHARINDEX(N'[' + @replace_character + N']', @command),
             @literal nvarchar(516) = REPLACE(@thisdb,'''','''''');
+    DECLARE @scan int, @depth int, @inside nvarchar(2), @one nchar(1), @two nchar(2);
+    SELECT @scan = 1, @depth = 0, @inside = N''; /* reset for every database */
     SET @cmd = N'';
     WHILE @pos > 0
     BEGIN
+      /* With default quoting, a [?] inside a string literal still needs apostrophes doubled. Only a name with an
+         apostrophe is affected, so only then walk the command, skipping comments and quoted names, to see where we are. */
+      IF @suppress_quotename = 0 AND CHARINDEX(N'''', @dbq) > 0
+      BEGIN
+        WHILE @scan < @pos
+        BEGIN
+          SET @two = SUBSTRING(@command, @scan, 2);
+          SET @one = LEFT(@two, 1);
+          IF @inside = N''
+          BEGIN
+            IF @one IN (N'''', N'"') SET @inside = @one;
+            ELSE IF @one = N'[' SET @inside = N']';
+            ELSE IF @two = N'--' SELECT @inside = N'--', @scan += 1;
+            ELSE IF @two = N'/*' SELECT @inside = N'*/', @depth = 1, @scan += 1;
+          END
+          ELSE IF @inside = N'--'
+          BEGIN
+            IF @one IN (NCHAR(10), NCHAR(13)) SET @inside = N'';
+          END
+          ELSE IF @inside = N'*/'
+          BEGIN
+            IF @two = N'/*' SELECT @depth += 1, @scan += 1; /* T-SQL block comments nest */
+            ELSE IF @two = N'*/' SELECT @depth -= 1, @scan += 1;
+            IF @depth = 0 SET @inside = N'';
+          END
+          ELSE IF @one = @inside
+          BEGIN
+            IF @two = N']]' SET @scan += 1; ELSE SET @inside = N'';
+          END;
+          SET @scan += 1;
+        END;
+      END;
       SET @cmd += REPLACE(SUBSTRING(@command, @start, @pos - @start), @replace_character, @literal)
-        /* With default quoting, a [?] inside a string literal (odd number of quotes before it) still needs apostrophes doubled. */
-        + CASE WHEN @suppress_quotename = 0
-                AND (DATALENGTH(LEFT(@command, @pos - 1)) - DATALENGTH(REPLACE(LEFT(@command, @pos - 1), N'''', N''))) / 2 % 2 = 1
-               THEN REPLACE(@dbq, N'''', N'''''') ELSE @dbq END;
+        + CASE WHEN @inside = N'''' THEN REPLACE(@dbq, N'''', N'''''') ELSE @dbq END;
       SET @start = @pos + 3;
       SET @pos = CHARINDEX(@bracketed, @command, @start);
     END
