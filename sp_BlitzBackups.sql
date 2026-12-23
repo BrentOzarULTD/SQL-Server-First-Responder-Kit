@@ -949,16 +949,11 @@ RAISERROR('Gathering RTO worst cases', 0, 1) WITH NOWAIT;
 
 	SET @StringToExecute += N'
 							WITH WorstCases AS (
-								SELECT rp.*
+								/* One winner per database (largest, then newest full), matching RTOWorstCaseMoreInfoQuery below. */
+								SELECT rp.*,
+								       ROW_NUMBER() OVER (PARTITION BY rp.database_guid, rp.database_name
+								                          ORDER BY rp.rto_worst_case_size_mb DESC, rp.full_last_lsn DESC, rp.id DESC) AS rn
 								  FROM #RTORecoveryPoints rp
-								    LEFT OUTER JOIN #RTORecoveryPoints rpNewer 
-										ON rp.database_guid = rpNewer.database_guid 
-										AND rp.database_name = rpNewer.database_name 
-										AND rp.full_last_lsn < rpNewer.full_last_lsn 
-										AND rpNewer.rto_worst_case_size_mb = (SELECT TOP 1 rto_worst_case_size_mb FROM #RTORecoveryPoints s	WHERE rp.database_guid = s.database_guid AND rp.database_name = s.database_name ORDER BY rto_worst_case_size_mb DESC)
-								  WHERE rp.rto_worst_case_size_mb = (SELECT TOP 1 rto_worst_case_size_mb FROM #RTORecoveryPoints s WHERE rp.database_guid = s.database_guid AND rp.database_name = s.database_name ORDER BY rto_worst_case_size_mb DESC)
-								    /* OR  rp.rto_worst_case_time_seconds = (SELECT TOP 1 rto_worst_case_time_seconds FROM #RTORecoveryPoints s WHERE rp.database_guid = s.database_guid AND rp.database_name = s.database_name ORDER BY rto_worst_case_time_seconds DESC) */
-								  AND rpNewer.database_guid IS NULL
 								)
 								UPDATE #Backups
 										SET RTOWorstCaseMinutes = 
@@ -983,7 +978,8 @@ RAISERROR('Gathering RTO worst cases', 0, 1) WITH NOWAIT;
 								FROM #Backups b
 								INNER JOIN WorstCases wc 
 								ON b.database_guid = wc.database_guid 
-									AND b.database_name = wc.database_name;
+									AND b.database_name = wc.database_name
+								WHERE wc.rn = 1;
 								';
 
 	IF @Debug = 1
@@ -1008,8 +1004,8 @@ RAISERROR('Gathering RTO worst cases', 0, 1) WITH NOWAIT;
 	CROSS APPLY (SELECT TOP (1) rp.*
 	             FROM #RTORecoveryPoints AS rp
 	             WHERE rp.database_guid = b.database_guid AND rp.database_name = b.database_name
-	             ORDER BY rp.rto_worst_case_size_mb DESC, rp.full_last_lsn DESC) AS wc
-	OUTER APPLY (SELECT STRING_AGG(CAST(l.backup_set_id AS NVARCHAR(MAX)), N', ') WITHIN GROUP (ORDER BY l.first_lsn) AS list
+	             ORDER BY rp.rto_worst_case_size_mb DESC, rp.full_last_lsn DESC, rp.id DESC) AS wc
+	OUTER APPLY (SELECT STRING_AGG(CAST(l.backup_set_id AS NVARCHAR(MAX)), N', ') AS list
 	             FROM #RTOLogBackups AS l
 	             WHERE l.id = wc.id) AS ids;
 
