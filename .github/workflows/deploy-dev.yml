@@ -1,0 +1,42 @@
+name: Deploy dev
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "Install-All-Scripts.sql"
+      - "sp_Blitz.sql"
+      - "sp_BlitzAnalysis.sql"
+      - "sp_BlitzBackups.sql"
+      - "sp_BlitzCache.sql"
+      - "sp_BlitzFirst.sql"
+      - "sp_BlitzIndex.sql"
+      - "sp_BlitzLock.sql"
+      - "sp_BlitzWho.sql"
+      - "sp_DatabaseRestore.sql"
+      - "sp_ineachdb.sql"
+      - "sp_kill.sql"
+      - "SqlServerVersions.sql"
+      - "powershell/Deploy-FirstResponderKit.ps1"
+      - ".github/workflows/deploy-dev.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-dev
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: [self-hosted, fdc2mgt01]
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install First Responder Kit on all dev nodes
+        shell: powershell
+        run: |
+          .\powershell\Deploy-FirstResponderKit.ps1 -Environment Dev
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

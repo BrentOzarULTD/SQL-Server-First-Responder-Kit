@@ -1,0 +1,43 @@
+name: Deploy prod
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: Type deploy to update production
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-prod
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: [self-hosted, fdc2mgt01]
+    environment: production
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Confirm production deploy
+        shell: powershell
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          if ($env:CONFIRM -ne "deploy") {
+            throw "Type deploy in the confirm field to run this workflow."
+          }
+          if ($env:GITHUB_REF -ne "refs/heads/main") {
+            throw "Production deploys run from main only."
+          }
+          Write-Host "commit $(git rev-parse HEAD)"
+
+      - name: Install First Responder Kit on all prod nodes
+        shell: powershell
+        run: |
+          .\powershell\Deploy-FirstResponderKit.ps1 -Environment Prod
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
