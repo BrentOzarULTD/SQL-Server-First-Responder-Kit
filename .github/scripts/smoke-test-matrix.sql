@@ -1554,6 +1554,164 @@ BEGIN CATCH
     THROW;
 END CATCH;
 PRINT 'PASS: overlapping copy-only logs, copy-only endpoint, and full/diff boundaries';
+--#STEP: sp_BlitzBackups local msdb RPO gaps, drill-down queries, and names (#4498, #4504, #4508)
+/* The time since the last backup only counts for local msdb history, so this edits the backup times of its own
+   databases in msdb. A copy of the installed procedure saves its results and uses a fixed clock; nothing else changes. */
+IF EXISTS (SELECT 1 FROM sys.databases WHERE name LIKE N'FRKMsdb%') OR EXISTS (SELECT 1 FROM msdb.dbo.backupset WHERE database_name LIKE N'FRKMsdb%')
+    THROW 51000, 'Local msdb fixture already exists.', 1;
+CREATE TABLE #Clock(FixedNow datetime);
+CREATE TABLE #Failures(Id int IDENTITY, Failure nvarchar(1000));
+CREATE TABLE #Results(database_name nvarchar(128), RPOMinutes decimal(18,1), ClosingId int, ClosingTime datetime, PriorId int, PriorTime datetime,
+    RPOQuery xml, RTOMinutes decimal(18,1), RTOQuery xml);
+CREATE TABLE #WarningResults(DatabaseName nvarchar(128), Finding nvarchar(200), Warning nvarchar(4000));
+/* Gaps in seconds: between the two backups (NULL = only one backup), and since the last one. */
+CREATE TABLE #Gaps(database_name nvarchar(128), ClosedGap int, OpenGap int, OpenGapWins bit, ExpectedMinutes decimal(18,1));
+INSERT #Gaps VALUES
+    (N'FRKMsdbOpen',   36000, 180000, 1, 3000.0),
+    (N'FRKMsdbClosed', 36000,   7200, 0,  600.0),
+    (N'FRKMsdbEqual',    602,    602, 0,   10.0),
+    (N'FRKMsdbLess',     602,    601, 0,   10.0), /* the same once rounded to 0.1 minute */
+    (N'FRKMsdbMore',     602,    603, 1,   10.1),
+    (N'FRKMsdbNew',     NULL,      0, 1,    0.0);
+DECLARE @Chain sysname = N'FRKMsdb O''Brien ' + NCHAR(1046) + NCHAR(38634), @Name sysname, @ClosedGap int, @Sql nvarchar(max), @Definition nvarchar(max),
+        @Root nvarchar(512) = CONVERT(nvarchar(400), SERVERPROPERTY('InstanceDefaultDataPath')), @Separator nchar(1), @File nvarchar(512),
+        @Query nvarchar(max), @Id int, @Failure nvarchar(1000), @DeleteBefore datetime = DATEADD(day, 1, GETDATE());
+SET @Separator = CASE WHEN CHARINDEX(N'/', @Root) > 0 THEN N'/' ELSE N'\' END;
+IF RIGHT(@Root, 1) <> @Separator SET @Root += @Separator;
+SET @Root += N'FRKMsdb_' + REPLACE(CONVERT(nvarchar(36), NEWID()), N'-', N'') + @Separator;
+
+BEGIN TRY
+    EXEC master.dbo.xp_create_subdir @Root;
+    /* Databases for the gap cases. They're backed up to NUL, so they can't have a restore estimate. */
+    DECLARE GapDatabases CURSOR LOCAL STATIC FOR SELECT database_name, ClosedGap FROM #Gaps;
+    OPEN GapDatabases;
+    FETCH NEXT FROM GapDatabases INTO @Name, @ClosedGap;
+    WHILE @@FETCH_STATUS = 0
+    BEGIN
+        SET @Sql = N'CREATE DATABASE ' + QUOTENAME(@Name) + N'; BACKUP DATABASE ' + QUOTENAME(@Name) + N' TO DISK=N''NUL'';'
+            + CASE WHEN @ClosedGap IS NULL THEN N'' ELSE N' BACKUP DATABASE ' + QUOTENAME(@Name) + N' TO DISK=N''NUL'';' END;
+        EXEC(@Sql);
+        FETCH NEXT FROM GapDatabases INTO @Name, @ClosedGap;
+    END;
+    /* A full, a differential, and three logs. The regular log covers everything in the copy-only log before it. */
+    SET @Sql = N'CREATE DATABASE ' + QUOTENAME(@Chain) + N';';
+    EXEC(@Sql);
+    SET @Sql = REPLACE(N'ALTER DATABASE {db} SET RECOVERY FULL; CREATE TABLE {db}.dbo.Proof(Id int);
+        SET @File = @Root + N''full.bak'';     BACKUP DATABASE {db} TO DISK = @File WITH INIT;               INSERT {db}.dbo.Proof VALUES(1);
+        SET @File = @Root + N''diff.bak'';     BACKUP DATABASE {db} TO DISK = @File WITH INIT, DIFFERENTIAL; INSERT {db}.dbo.Proof VALUES(2);
+        SET @File = @Root + N''copy.trn'';     BACKUP LOG {db} TO DISK = @File WITH INIT, COPY_ONLY;         INSERT {db}.dbo.Proof VALUES(3);
+        SET @File = @Root + N''regular.trn'';  BACKUP LOG {db} TO DISK = @File WITH INIT;                    INSERT {db}.dbo.Proof VALUES(4);
+        SET @File = @Root + N''endpoint.trn''; BACKUP LOG {db} TO DISK = @File WITH INIT;', N'{db}', QUOTENAME(@Chain));
+    EXEC sys.sp_executesql @Sql, N'@Root nvarchar(512), @File nvarchar(512)', @Root, NULL;
+
+    INSERT #Clock VALUES(DATEADD(second, DATEDIFF(second, '20200101', GETDATE()), '20200101'));
+    UPDATE b SET backup_start_date = t.FinishTime, backup_finish_date = t.FinishTime
+    FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY database_name ORDER BY backup_set_id DESC) AS FromLast FROM msdb.dbo.backupset) AS b
+    JOIN #Gaps AS g ON g.database_name = b.database_name
+    CROSS APPLY (SELECT DATEADD(second, -g.OpenGap - CASE b.FromLast WHEN 1 THEN 0 ELSE g.ClosedGap END, FixedNow) AS FinishTime FROM #Clock) AS t;
+    /* Minutes ago: the worst gap is from the full to the differential, and the endpoint log is outside that query's two-hour margin. */
+    UPDATE b SET backup_start_date = t.FinishTime, backup_finish_date = t.FinishTime
+    FROM (SELECT *, ROW_NUMBER() OVER (ORDER BY backup_set_id) AS StepNumber FROM msdb.dbo.backupset WHERE database_name = @Chain) AS b
+    CROSS APPLY (SELECT DATEADD(minute, -CHOOSE(b.StepNumber, 600, 240, 200, 180, 60), FixedNow) AS FinishTime FROM #Clock) AS t;
+    DECLARE @Full int, @Diff int, @Copy int, @Regular int, @Endpoint int;
+    SELECT @Full = MAX(CASE StepNumber WHEN 1 THEN backup_set_id END), @Diff = MAX(CASE StepNumber WHEN 2 THEN backup_set_id END),
+           @Copy = MAX(CASE StepNumber WHEN 3 THEN backup_set_id END), @Regular = MAX(CASE StepNumber WHEN 4 THEN backup_set_id END),
+           @Endpoint = MAX(CASE StepNumber WHEN 5 THEN backup_set_id END)
+    FROM (SELECT backup_set_id, ROW_NUMBER() OVER (ORDER BY backup_set_id) AS StepNumber FROM msdb.dbo.backupset WHERE database_name = @Chain) AS b;
+    IF @Endpoint IS NULL THROW 51000, 'the backup chain is incomplete.', 1;
+
+    SELECT @Definition = REPLACE(definition, N'ALTER PROCEDURE', N'CREATE PROCEDURE') FROM sys.sql_modules WHERE object_id = OBJECT_ID(N'dbo.sp_BlitzBackups');
+    IF CHARINDEX(N'lb.backup_finish_date, GETDATE())', @Definition) = 0
+       OR CHARINDEX(N'DROP TABLE #Backups, #Warnings, #Recoverability, #RTORecoveryPoints', @Definition) = 0
+        THROW 51000, 'cannot find where to set the clock or save the results in the procedure.', 1;
+    SET @Definition = REPLACE(@Definition, N'lb.backup_finish_date, GETDATE())', N'lb.backup_finish_date, (SELECT FixedNow FROM #Clock))');
+    SET @Definition = REPLACE(@Definition, N'DROP TABLE #Backups, #Warnings, #Recoverability, #RTORecoveryPoints',
+        N'INSERT #Results SELECT database_name, RPOWorstCaseMinutes, RPOWorstCaseBackupSetID, RPOWorstCaseBackupSetFinishTime, RPOWorstCaseBackupSetIDPrior,
+              RPOWorstCaseBackupSetPriorFinishTime, RPOWorstCaseMoreInfoQuery, RTOWorstCaseMinutes, RTOWorstCaseMoreInfoQuery FROM #Backups;
+          INSERT #WarningResults SELECT DatabaseName, Finding, Warning FROM #Warnings;
+          DROP TABLE #Backups, #Warnings, #Recoverability, #RTORecoveryPoints');
+    CREATE DATABASE FRKMsdbTools;
+    EXEC FRKMsdbTools.sys.sp_executesql @Definition;
+    EXEC FRKMsdbTools.dbo.sp_BlitzBackups;
+
+    /* #4508: which gap wins, and which backups it reports */
+    INSERT #Failures
+    SELECT CONCAT(N'#4508 ', g.database_name, N': minutes ', r.RPOMinutes, N', closing ID ', r.ClosingId, N', prior ID ', r.PriorId,
+        N'; expected minutes ', g.ExpectedMinutes, N', closing ID ', e.ClosingId, N', prior ID ', e.PriorId)
+    FROM #Gaps AS g
+    CROSS APPLY (SELECT MIN(backup_set_id) AS FirstId, MAX(backup_set_id) AS LastId, MIN(backup_finish_date) AS FirstTime, MAX(backup_finish_date) AS LastTime
+                 FROM msdb.dbo.backupset WHERE database_name = g.database_name) AS b
+    CROSS APPLY (SELECT CASE g.OpenGapWins WHEN 0 THEN b.LastId END AS ClosingId, CASE g.OpenGapWins WHEN 0 THEN b.LastTime END AS ClosingTime,
+                        CASE g.OpenGapWins WHEN 1 THEN b.LastId ELSE b.FirstId END AS PriorId, CASE g.OpenGapWins WHEN 1 THEN b.LastTime ELSE b.FirstTime END AS PriorTime) AS e
+    LEFT JOIN #Results AS r ON r.database_name = g.database_name
+    WHERE NOT EXISTS (SELECT r.RPOMinutes, r.ClosingId, r.ClosingTime, r.PriorId, r.PriorTime
+                      INTERSECT SELECT g.ExpectedMinutes, e.ClosingId, e.ClosingTime, e.PriorId, e.PriorTime);
+
+    /* #4504: no restore estimate means no restore query */
+    INSERT #Failures
+    SELECT CONCAT(N'#4504 ', g.database_name, N' was only backed up to NUL, but has a restore estimate or query, or no warning.')
+    FROM #Gaps AS g JOIN #Results AS r ON r.database_name = g.database_name
+    WHERE r.RTOMinutes IS NOT NULL OR r.RTOQuery IS NOT NULL
+       OR NOT EXISTS (SELECT 1 FROM #WarningResults AS w WHERE w.DatabaseName = g.database_name AND w.Finding = N'RTO estimate unavailable');
+
+    /* #4498: warnings keep the whole name */
+    IF NOT EXISTS (SELECT 1 FROM #WarningResults WHERE DatabaseName = @Chain AND CHARINDEX(QUOTENAME(@Chain) COLLATE Latin1_General_BIN2, Warning) > 0)
+       OR EXISTS (SELECT 1 FROM #WarningResults WHERE Warning LIKE N'%FRKMsdb O''Brien [?]%')
+        INSERT #Failures VALUES(N'#4498 no warning has the full database name, or one has question marks in it.');
+
+    /* #4498, #4504, #4508: run the drill-down queries and check exactly which backups they return. UNION ALL leaves out the identity property. */
+    SELECT * INTO #Returned FROM (SELECT * FROM msdb.dbo.backupset WHERE 1 = 0 UNION ALL SELECT * FROM msdb.dbo.backupset WHERE 1 = 0) AS b;
+    CREATE TABLE #ExpectedIds(QueryName nvarchar(200), backup_set_id int);
+    INSERT #ExpectedIds
+    SELECT N'#4498 gap query, name with an apostrophe and Unicode', v.Id FROM (VALUES(@Full),(@Diff),(@Copy),(@Regular)) AS v(Id)
+    UNION ALL SELECT N'#4504 restore query, name with an apostrophe and Unicode', v.Id FROM (VALUES(@Full),(@Diff),(@Regular),(@Endpoint)) AS v(Id)
+    UNION ALL SELECT N'#4508 gap query, open gap', MAX(backup_set_id) FROM msdb.dbo.backupset WHERE database_name = N'FRKMsdbOpen';
+    DECLARE Queries CURSOR LOCAL STATIC FOR
+    SELECT q.QueryName, q.QueryXml.value(N'(/processing-instruction())[1]', N'nvarchar(max)')
+    FROM (SELECT N'#4498 gap query, name with an apostrophe and Unicode' AS QueryName, RPOQuery AS QueryXml FROM #Results WHERE database_name = @Chain
+          UNION ALL SELECT N'#4504 restore query, name with an apostrophe and Unicode', RTOQuery FROM #Results WHERE database_name = @Chain
+          UNION ALL SELECT N'#4508 gap query, open gap', RPOQuery FROM #Results WHERE database_name = N'FRKMsdbOpen') AS q;
+    DECLARE @QueryName nvarchar(200), @QueriesRun int = 0;
+    OPEN Queries;
+    FETCH NEXT FROM Queries INTO @QueryName, @Query;
+    WHILE @@FETCH_STATUS = 0
+    BEGIN
+        DELETE #Returned;
+        BEGIN TRY
+            INSERT #Returned EXEC(@Query);
+            IF EXISTS (SELECT backup_set_id FROM #ExpectedIds WHERE QueryName = @QueryName EXCEPT SELECT backup_set_id FROM #Returned)
+               OR EXISTS (SELECT backup_set_id FROM #Returned EXCEPT SELECT backup_set_id FROM #ExpectedIds WHERE QueryName = @QueryName)
+                INSERT #Failures VALUES(@QueryName + N' did not return exactly the expected backups.');
+        END TRY
+        BEGIN CATCH
+            INSERT #Failures VALUES(@QueryName + N' failed: ' + LEFT(ERROR_MESSAGE(), 500));
+        END CATCH;
+        SET @QueriesRun += 1;
+        FETCH NEXT FROM Queries INTO @QueryName, @Query;
+    END;
+    IF @QueriesRun <> 3 INSERT #Failures VALUES(CONCAT(N'Expected to run 3 drill-down queries, ran ', @QueriesRun, N'.'));
+END TRY
+BEGIN CATCH
+    INSERT #Failures VALUES(N'Fixture: ' + LEFT(ERROR_MESSAGE(), 500));
+END CATCH;
+
+SET @Sql = N'';
+SELECT @Sql += N'DROP DATABASE ' + QUOTENAME(name) + N';' FROM sys.databases WHERE name LIKE N'FRKMsdb%';
+SELECT @Sql += N'EXEC msdb.dbo.sp_delete_database_backuphistory N''' + REPLACE(database_name, N'''', N'''''') + N''';'
+FROM (SELECT DISTINCT database_name FROM msdb.dbo.backupset WHERE database_name LIKE N'FRKMsdb%') AS b;
+EXEC(@Sql);
+EXEC master.dbo.xp_delete_file 0, @Root, N'bak', @DeleteBefore;
+EXEC master.dbo.xp_delete_file 0, @Root, N'trn', @DeleteBefore;
+
+/* One error per failure, because sqlcmd cuts long messages. */
+SET @Id = 1;
+WHILE @Id <= (SELECT MAX(Id) FROM #Failures)
+BEGIN
+    SELECT @Failure = Failure FROM #Failures WHERE Id = @Id;
+    RAISERROR(N'%s', 16, 1, @Failure);
+    SET @Id += 1;
+END;
+
 --#STEP: output identifiers preserve quotes Unicode and brackets
 IF DB_ID(N'FRK''雪]Output') IS NOT NULL THROW 51000,'Quoted output fixture exists.',1;
 EXEC(N'CREATE DATABASE [FRK''雪]]Output];');
