@@ -14,9 +14,9 @@ GO
 ALTER PROCEDURE [dbo].[sp_DatabaseRestore]
     @Database NVARCHAR(128) = NULL,
     @RestoreDatabaseName NVARCHAR(128) = NULL,
-    @BackupPathFull NVARCHAR(4000) = NULL,
-    @BackupPathDiff NVARCHAR(4000) = NULL,
-    @BackupPathLog NVARCHAR(4000) = NULL,
+    @BackupPathFull NVARCHAR(MAX) = NULL,
+    @BackupPathDiff NVARCHAR(MAX) = NULL,
+    @BackupPathLog NVARCHAR(MAX) = NULL,
     @MoveFiles BIT = 1,
     @MoveDataDrive NVARCHAR(260) = NULL,
     @MoveLogDrive NVARCHAR(260) = NULL,
@@ -318,7 +318,29 @@ DECLARE @cmd NVARCHAR(4000) = N'', --Holds xp_cmdshell command
 		@FileListParamSQL NVARCHAR(4000) = N'', --Holds INSERT list for #FileListParameters
 		@BackupParameters NVARCHAR(500) = N'', --Used to save BlockSize, MaxTransferSize and BufferCount
         @RestoreDatabaseID SMALLINT, --Holds DB_ID of @RestoreDatabaseName
-		@UnquotedRestoreDatabaseName NVARCHAR(128);   --Holds the unquoted @RestoreDatabaseName
+		@UnquotedRestoreDatabaseName NVARCHAR(128),   --Holds the unquoted @RestoreDatabaseName
+		@PathForMessage NVARCHAR(2000); --RAISERROR doesn't accept NVARCHAR(MAX) arguments, and cuts messages at 2,047 characters anyway
+
+/* PRINT cuts Unicode strings at 4,000 characters, and sqlcmd cuts each message at about 1,000, so print long commands
+   one line at a time. Usage: EXEC sys.sp_executesql @PrintLongText, N'@Text NVARCHAR(MAX)', @Text = @sql;
+   The binary collation makes the string functions count the way PRINT does, even for supplementary characters. */
+DECLARE @PrintLongText NVARCHAR(MAX) = N'
+DECLARE @LineBreak BIGINT;
+WHILE DATALENGTH(@Text) > 0
+BEGIN
+	SET @LineBreak = CHARINDEX(NCHAR(10), @Text COLLATE Latin1_General_BIN2);
+	IF @LineBreak = 0 SET @LineBreak = DATALENGTH(@Text) / 2 + 1;
+	IF @LineBreak > 4001
+	BEGIN
+		PRINT SUBSTRING(@Text COLLATE Latin1_General_BIN2, 1, 4000);
+		SET @Text = SUBSTRING(@Text COLLATE Latin1_General_BIN2, 4001, DATALENGTH(@Text));
+	END
+	ELSE
+	BEGIN
+		PRINT SUBSTRING(@Text COLLATE Latin1_General_BIN2, 1, @LineBreak - 1);
+		SET @Text = SUBSTRING(@Text COLLATE Latin1_General_BIN2, @LineBreak + 1, DATALENGTH(@Text));
+	END;
+END;';
 
 DECLARE @FileListSimple TABLE (
     BackupFile NVARCHAR(255) NOT NULL,
@@ -540,9 +562,12 @@ BEGIN
 
 		IF @Execute = 'Y' OR @Debug = 1
 		BEGIN
-			IF @BackupPathFull IS NOT NULL RAISERROR('S3 FULL path derived from msdb: %s', 0, 1, @BackupPathFull) WITH NOWAIT;
-			IF @BackupPathDiff IS NOT NULL RAISERROR('S3 DIFF path derived from msdb: %s', 0, 1, @BackupPathDiff) WITH NOWAIT;
-			IF @BackupPathLog IS NOT NULL RAISERROR('S3 LOG path derived from msdb: %s', 0, 1, @BackupPathLog) WITH NOWAIT;
+			SET @PathForMessage = @BackupPathFull;
+			IF @PathForMessage IS NOT NULL RAISERROR('S3 FULL path derived from msdb: %s', 0, 1, @PathForMessage) WITH NOWAIT;
+			SET @PathForMessage = @BackupPathDiff;
+			IF @PathForMessage IS NOT NULL RAISERROR('S3 DIFF path derived from msdb: %s', 0, 1, @PathForMessage) WITH NOWAIT;
+			SET @PathForMessage = @BackupPathLog;
+			IF @PathForMessage IS NOT NULL RAISERROR('S3 LOG path derived from msdb: %s', 0, 1, @PathForMessage) WITH NOWAIT;
 		END;
 	END;
 
@@ -980,7 +1005,8 @@ BEGIN
 
     IF NULLIF(@LastFullBackup, N'') IS NULL /* the variable starts as an empty string, not NULL */
     BEGIN
-        RAISERROR('No backups for "%s" found in "%s"', 16, 1, @Database, @BackupPathFull) WITH NOWAIT;
+        SET @PathForMessage = LEFT(@BackupPathFull, 2000);
+        RAISERROR('No backups for "%s" found in "%s"', 16, 1, @Database, @PathForMessage) WITH NOWAIT;
         RETURN;
     END;
 
@@ -1011,7 +1037,7 @@ BEGIN
     IF @Debug = 1
     BEGIN
 	    IF @sql IS NULL PRINT '@sql is NULL for INSERT to #FileListParameters: @BackupPathFull + @LastFullBackup';
-	    PRINT @sql;
+	    EXEC sys.sp_executesql @PrintLongText, N'@Text NVARCHAR(MAX)', @Text = @sql;
     END;
 
     EXEC (@sql);
@@ -1027,7 +1053,7 @@ BEGIN
     IF @Debug = 1
     BEGIN
 	    IF @sql IS NULL PRINT '@sql is NULL for get backup completed data: @BackupPathFull, @LastFullBackup';
-	    PRINT @sql;
+	    EXEC sys.sp_executesql @PrintLongText, N'@Text NVARCHAR(MAX)', @Text = @sql;
     END;
     EXECUTE (@sql);
     IF @Debug = 1
@@ -1083,11 +1109,11 @@ BEGIN
 	       in any of those params would otherwise close the literal. Double the quotes
 	       inline. (LogicalName is filesystem-sourced and out of scope per threat model;
 	       escaping it too is defense-in-depth at zero cost.) */
-	    SELECT @MoveOption = @MoveOption + N', MOVE ''' + REPLACE(Files.LogicalName, N'''', N'''''') + N''' TO ''' + REPLACE(Files.TargetPhysicalName, N'''', N'''''') + ''''
+	    SELECT @MoveOption = @MoveOption + NCHAR(10) + N', MOVE ''' + REPLACE(Files.LogicalName, N'''', N'''''') + N''' TO ''' + REPLACE(Files.TargetPhysicalName, N'''', N'''''') + ''''
 	    FROM Files
         WHERE Files.TargetPhysicalName <> Files.PhysicalName;
 
-	    IF @Debug = 1 PRINT @MoveOption
+	    IF @Debug = 1 EXEC sys.sp_executesql @PrintLongText, N'@Text NVARCHAR(MAX)', @Text = @MoveOption;
     END;
 
     /*Process @ExistingDBAction flag */
@@ -1102,7 +1128,7 @@ BEGIN
                 IF @Debug = 1 OR @Execute = 'N'
 		        BEGIN
 			        IF @sql IS NULL PRINT '@sql is NULL for SINGLE_USER';
-			        PRINT @sql;
+			        EXEC sys.sp_executesql @PrintLongText, N'@Text NVARCHAR(MAX)', @Text = @sql;
 		        END;
 		        IF @Debug IN (0, 1) AND @Execute = 'Y'
 				BEGIN
@@ -1120,9 +1146,9 @@ BEGIN
             IF @ExistingDBAction IN (2, 3)
             BEGIN
                 RAISERROR('Killing connections', 0, 1) WITH NOWAIT;
-                SET @sql = N'/* Kill connections */' + NCHAR(13);
+                SET @sql = N'/* Kill connections */' + NCHAR(13) + NCHAR(10);
                 SELECT
-                    @sql = @sql + N'KILL ' + CAST(spid as nvarchar(5)) + N';' + NCHAR(13)
+                    @sql = @sql + N'KILL ' + CAST(spid as nvarchar(5)) + N';' + NCHAR(13) + NCHAR(10)
                 FROM
                     --database_ID was only added to sys.dm_exec_sessions in SQL Server 2012 but we need to support older
                     sys.sysprocesses
@@ -1131,7 +1157,7 @@ BEGIN
                 IF @Debug = 1 OR @Execute = 'N'
 		        BEGIN
 			        IF @sql IS NULL PRINT '@sql is NULL for Kill connections';
-			        PRINT @sql;
+			        EXEC sys.sp_executesql @PrintLongText, N'@Text NVARCHAR(MAX)', @Text = @sql;
 		        END;
                 IF @Debug IN (0, 1) AND @Execute = 'Y'
 			       EXECUTE @sql = [dbo].[CommandExecute] @DatabaseContext=N'master', @Command = @sql, @CommandType = 'KILL CONNECTIONS', @Mode = 1, @DatabaseName = @UnquotedRestoreDatabaseName, @LogToTable = 'Y', @Execute = 'Y';
@@ -1144,7 +1170,7 @@ BEGIN
                 IF @Debug = 1 OR @Execute = 'N'
 		        BEGIN
 			        IF @sql IS NULL PRINT '@sql is NULL for DROP DATABASE';
-			        PRINT @sql;
+			        EXEC sys.sp_executesql @PrintLongText, N'@Text NVARCHAR(MAX)', @Text = @sql;
 		        END;
 		        IF @Debug IN (0, 1) AND @Execute = 'Y'
 			        EXECUTE @sql = [dbo].[CommandExecute] @DatabaseContext=N'master', @Command = @sql, @CommandType = 'DROP DATABASE', @Mode = 1, @DatabaseName = @UnquotedRestoreDatabaseName, @LogToTable = 'Y', @Execute = 'Y';
@@ -1157,7 +1183,7 @@ BEGIN
 				IF @Debug = 1 OR @Execute = 'N'
 				BEGIN
 					IF @sql IS NULL PRINT '@sql is NULL for Offline database';
-					PRINT @sql;
+					EXEC sys.sp_executesql @PrintLongText, N'@Text NVARCHAR(MAX)', @Text = @sql;
 				END;
 		        IF @Debug IN (0, 1) AND @Execute = 'Y'
 				BEGIN
@@ -1220,7 +1246,7 @@ BEGIN
 		IF @Debug = 1 OR @Execute = 'N'
 		BEGIN
 			IF @sql IS NULL PRINT '@sql is NULL for RESTORE DATABASE: @BackupPathFull, @LastFullBackup, @MoveOption';
-			PRINT @sql;
+			EXEC sys.sp_executesql @PrintLongText, N'@Text NVARCHAR(MAX)', @Text = @sql;
 		END;
 
 		IF @Debug IN (0, 1) AND @Execute = 'Y'
@@ -1430,7 +1456,7 @@ BEGIN
 		IF @Debug = 1 OR @Execute = 'N'
 		BEGIN
 			IF @sql IS NULL PRINT '@sql is NULL for RESTORE DATABASE: @BackupPathDiff, @LastDiffBackup';
-			PRINT @sql;
+			EXEC sys.sp_executesql @PrintLongText, N'@Text NVARCHAR(MAX)', @Text = @sql;
 		END;
 		IF @Debug IN (0, 1) AND @Execute = 'Y'
 		BEGIN
@@ -1448,7 +1474,7 @@ BEGIN
 		IF @Debug = 1
 		BEGIN
 			IF @sql IS NULL PRINT '@sql is NULL for REPLACE: @CurrentBackupPathDiff, @LastDiffBackup';
-			PRINT @sql;
+			EXEC sys.sp_executesql @PrintLongText, N'@Text NVARCHAR(MAX)', @Text = @sql;
 		END;
 
 		EXECUTE (@sql);
@@ -1756,7 +1782,7 @@ AND (@IsS3 = 1 /* already filtered by database and backup type from msdb */
 				IF @Debug = 1
 				BEGIN
 					IF @sql IS NULL PRINT '@sql is NULL for REPLACE: @HeadersSQL, @CurrentBackupPathLog, @BackupFile';
-					PRINT @sql;
+					EXEC sys.sp_executesql @PrintLongText, N'@Text NVARCHAR(MAX)', @Text = @sql;
 				END;
 
 			EXECUTE (@sql);
@@ -1808,7 +1834,7 @@ AND (@IsS3 = 1 /* already filtered by database and backup type from msdb */
 					IF @Debug = 1 OR @Execute = 'N'
 					BEGIN
 						IF @sql IS NULL PRINT '@sql is NULL for RESTORE LOG: @RestoreDatabaseName, @CurrentBackupPathLog, @BackupFile';
-						PRINT @sql;
+						EXEC sys.sp_executesql @PrintLongText, N'@Text NVARCHAR(MAX)', @Text = @sql;
 					END;
 
 					IF @Debug IN (0, 1) AND @Execute = 'Y'
@@ -1841,7 +1867,7 @@ IF @RunRecovery = 1
 		IF @Debug = 1 OR @Execute = 'N'
 		BEGIN
 			IF @sql IS NULL PRINT '@sql is NULL for RESTORE DATABASE: @RestoreDatabaseName';
-			PRINT @sql;
+			EXEC sys.sp_executesql @PrintLongText, N'@Text NVARCHAR(MAX)', @Text = @sql;
 		END;
 
 		IF @Debug IN (0, 1) AND @Execute = 'Y'
@@ -1856,7 +1882,7 @@ IF @ForceSimpleRecovery = 1
 			IF @Debug = 1 OR @Execute = 'N'
 			BEGIN
 				IF @sql IS NULL PRINT '@sql is NULL for SET RECOVERY SIMPLE: @RestoreDatabaseName';
-				PRINT @sql;
+				EXEC sys.sp_executesql @PrintLongText, N'@Text NVARCHAR(MAX)', @Text = @sql;
 			END;
 
 		IF @Debug IN (0, 1) AND @Execute = 'Y'
@@ -1871,7 +1897,7 @@ IF @RunCheckDB = 1
 			IF @Debug = 1 OR @Execute = 'N'
 			BEGIN
 				IF @sql IS NULL PRINT '@sql is NULL for Run Integrity Check: @RestoreDatabaseName';
-				PRINT @sql;
+				EXEC sys.sp_executesql @PrintLongText, N'@Text NVARCHAR(MAX)', @Text = @sql;
 			END;
 
 		IF @Debug IN (0, 1) AND @Execute = 'Y'
@@ -1890,7 +1916,7 @@ IF @DatabaseOwner IS NOT NULL
 					IF @Debug = 1 OR @Execute = 'N'
 					BEGIN
 						IF @sql IS NULL PRINT '@sql is NULL for Set Database Owner';
-						PRINT @sql;
+						EXEC sys.sp_executesql @PrintLongText, N'@Text NVARCHAR(MAX)', @Text = @sql;
 					END;
 
 				IF @Debug IN (0, 1) AND @Execute = 'Y'
@@ -1918,7 +1944,7 @@ IF @DatabaseOwner IS NOT NULL
 						IF @Debug = 1 OR @Execute = 'N'
 						BEGIN
 							IF @sql IS NULL PRINT '@sql is NULL for SET TRUSTWORTHY ON';
-							PRINT @sql;
+							EXEC sys.sp_executesql @PrintLongText, N'@Text NVARCHAR(MAX)', @Text = @sql;
 						END;
 
 					IF @Debug IN (0, 1) AND @Execute = 'Y'
@@ -1966,7 +1992,7 @@ END;'
 		IF @Debug = 1 OR @Execute = 'N'
 		BEGIN
 			IF @sql IS NULL PRINT '@sql is NULL for Fix Orphan Users';
-			PRINT @sql;
+			EXEC sys.sp_executesql @PrintLongText, N'@Text NVARCHAR(MAX)', @Text = @sql;
 		END;
 
 		IF @Debug IN (0, 1) AND @Execute = 'Y'
@@ -1991,7 +2017,7 @@ BEGIN
 	IF @Debug = 1 OR @Execute = 'N'
 	BEGIN
 		IF @sql IS NULL PRINT '@sql is NULL when building for @RunStoredProcAfterRestore'
-		PRINT @sql
+		EXEC sys.sp_executesql @PrintLongText, N'@Text NVARCHAR(MAX)', @Text = @sql;
 	END
 
 	IF @RunRecovery = 0
@@ -2013,7 +2039,7 @@ IF @TestRestore = 1
 			IF @Debug = 1 OR @Execute = 'N'
 			BEGIN
 				IF @sql IS NULL PRINT '@sql is NULL for DROP DATABASE: @RestoreDatabaseName';
-				PRINT @sql;
+				EXEC sys.sp_executesql @PrintLongText, N'@Text NVARCHAR(MAX)', @Text = @sql;
 			END;
 
 		IF @Debug IN (0, 1) AND @Execute = 'Y'

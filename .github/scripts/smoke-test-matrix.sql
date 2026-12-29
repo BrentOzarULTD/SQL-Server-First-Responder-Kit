@@ -464,6 +464,51 @@ IF EXISTS (SELECT 1 FROM sys.dm_exec_sessions
 --#STEP: sp_DatabaseRestore help
 EXEC dbo.sp_DatabaseRestore @Help = 1;
 
+--#STEP: sp_DatabaseRestore path lists and printed commands over 4,000 characters
+/* Run by run_long_restore_step, which also executes the script printed between the two markers. */
+IF DB_ID(N'FRKLongPathSource') IS NOT NULL OR DB_ID(N'FRKLongPathRestored') IS NOT NULL
+    THROW 51000, 'Long path fixture already exists.', 1;
+DECLARE @Root nvarchar(512) = CONVERT(nvarchar(400), SERVERPROPERTY('InstanceDefaultDataPath')),
+        @Separator nchar(1), @Folder nvarchar(512), @Paths nvarchar(max) = N'', @Backup nvarchar(max) = N'', @Stripe int = 1, @Rejected bit = 0;
+SET @Separator = CASE WHEN CHARINDEX(N'/', @Root) > 0 THEN N'/' ELSE N'\' END;
+IF RIGHT(@Root, 1) <> @Separator SET @Root += @Separator;
+SET @Root += N'FRKLongPath_' + REPLACE(CONVERT(nvarchar(36), NEWID()), N'-', N'') + REPLICATE(N'x', 120);
+CREATE DATABASE FRKLongPathSource;
+EXEC FRKLongPathSource.sys.sp_executesql N'CREATE TABLE dbo.Proof(Id int PRIMARY KEY); INSERT dbo.Proof VALUES(1);';
+WHILE @Stripe <= 40
+BEGIN
+    SET @Folder = @Root + RIGHT(N'0' + CONVERT(nvarchar(2), @Stripe), 2) + @Separator;
+    EXEC master.dbo.xp_create_subdir @Folder;
+    SET @Paths += CASE WHEN @Stripe > 1 THEN N',' ELSE N'' END + @Folder;
+    SET @Backup += CASE WHEN @Stripe > 1 THEN N',' ELSE N'' END + N'DISK=''' + @Folder
+        + N'FRKLongPathSource_FULL_20260101_000000_' + CONVERT(nvarchar(2), @Stripe) + N'.bak''';
+    SET @Stripe += 1;
+END;
+IF LEN(@Paths) <= 4000 THROW 51000, 'The path list is not long enough to test truncation.', 1;
+SET @Backup = N'BACKUP DATABASE FRKLongPathSource TO ' + @Backup + N' WITH INIT;';
+EXEC(@Backup);
+
+EXEC dbo.sp_DatabaseRestore @Database=N'FRKLongPathSource', @RestoreDatabaseName=N'FRKLongPathRestored',
+    @BackupPathFull=@Paths, @SimpleFolderEnumeration=1, @RunRecovery=1;
+IF NOT EXISTS (SELECT 1 FROM sys.databases WHERE name=N'FRKLongPathRestored' AND state_desc=N'ONLINE')
+    THROW 51000, 'A path list over 4,000 characters was not restored.', 1;
+DROP DATABASE FRKLongPathRestored;
+
+/* The error for a missing database includes the path list, which RAISERROR can't take as nvarchar(max). */
+BEGIN TRY
+    EXEC dbo.sp_DatabaseRestore @Database=N'FRKNoSuchDatabase', @BackupPathFull=@Paths, @SimpleFolderEnumeration=1, @Execute='N';
+END TRY
+BEGIN CATCH
+    IF ERROR_MESSAGE() NOT LIKE N'No backups for "FRKNoSuchDatabase" found in%' THROW;
+    SET @Rejected = 1;
+END CATCH;
+IF @Rejected = 0 THROW 51000, 'A long path list without matching backups was accepted.', 1;
+
+PRINT 'FRK_PRINTED_SCRIPT_BEGIN';
+EXEC dbo.sp_DatabaseRestore @Database=N'FRKLongPathSource', @RestoreDatabaseName=N'FRKLongPathRestored',
+    @BackupPathFull=@Paths, @SimpleFolderEnumeration=1, @RunRecovery=1, @Execute='N';
+PRINT 'FRK_PRINTED_SCRIPT_END';
+
 --#STEP: sp_DatabaseRestore multiple log directories and empty-directory rejection
 /* Real full/log backups; names and files are owned by this disposable CI test. */
 IF DB_ID(N'FRKMultiLogSource') IS NOT NULL OR DB_ID(N'FRKMultiLogRestored') IS NOT NULL
