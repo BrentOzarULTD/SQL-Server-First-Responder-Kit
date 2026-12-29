@@ -601,6 +601,279 @@ BEGIN CATCH
 END CATCH;
 PRINT 'PASS: single/multiple log directories and empty/missing later paths';
 
+--#STEP: sp_DatabaseRestore stops when the full restore fails (#4474)
+/* Not in a TRY block: that would end the procedure at the first RESTORE error and hide the bug, which was
+   carrying on after the error and dropping the existing database. So expect error messages in this step's output. */
+IF DB_ID(N'FRKFailSource') IS NOT NULL OR DB_ID(N'FRKFailTarget') IS NOT NULL
+    THROW 51000, 'Failed restore fixture already exists.', 1;
+CREATE TABLE #Fixture(Folder nvarchar(512), BadFolder nvarchar(512), RestoreError int);
+DECLARE @Root nvarchar(512) = CONVERT(nvarchar(400), SERVERPROPERTY('InstanceDefaultDataPath')), @Separator nchar(1), @File nvarchar(512);
+SET @Separator = CASE WHEN CHARINDEX(N'/', @Root) > 0 THEN N'/' ELSE N'\' END;
+IF RIGHT(@Root, 1) <> @Separator SET @Root += @Separator;
+SET @Root += N'FRKFail_' + REPLACE(CONVERT(nvarchar(36), NEWID()), N'-', N'') + @Separator;
+EXEC master.dbo.xp_create_subdir @Root;
+CREATE DATABASE FRKFailSource;
+CREATE DATABASE FRKFailTarget;
+EXEC FRKFailTarget.sys.sp_executesql N'CREATE TABLE dbo.Keep(Id int);';
+SET @File = @Root + N'FRK_FRKFailSource_FULL_20260101_020000.bak';
+BACKUP DATABASE FRKFailSource TO DISK = @File WITH INIT;
+/* A folder "inside" the backup file can't exist, so the restore has to fail. SQL Server on Linux creates folders that are only missing. */
+INSERT #Fixture(Folder, BadFolder) VALUES(@Root, @File + @Separator);
+GO
+:On Error ignore
+DECLARE @Folder nvarchar(512), @BadFolder nvarchar(512);
+SELECT @Folder = Folder, @BadFolder = BadFolder FROM #Fixture;
+EXEC dbo.sp_DatabaseRestore @Database=N'FRKFailSource', @RestoreDatabaseName=N'FRKFailTarget', @BackupPathFull=@Folder,
+    @MoveDataDrive=@BadFolder, @MoveLogDrive=@BadFolder, @SimpleFolderEnumeration=1, @RunRecovery=1, @TestRestore=1;
+UPDATE #Fixture SET RestoreError = @@ERROR;
+GO
+:On Error exit
+DECLARE @Survived bit = CASE WHEN OBJECT_ID(N'FRKFailTarget.dbo.Keep') IS NULL THEN 0 ELSE 1 END,
+        @Folder nvarchar(512) = (SELECT Folder FROM #Fixture), @DeleteBefore datetime = DATEADD(day, 1, GETDATE());
+IF DB_ID(N'FRKFailTarget') IS NOT NULL DROP DATABASE FRKFailTarget;
+DROP DATABASE FRKFailSource;
+EXEC master.dbo.xp_delete_file 0, @Folder, N'bak', @DeleteBefore;
+IF @Survived = 0 THROW 51000, 'A failed full restore dropped or replaced the existing database.', 1;
+IF NOT EXISTS (SELECT 1 FROM #Fixture WHERE RestoreError = 50000)
+    THROW 51000, 'A failed full restore did not end with the procedure''s own error.', 1;
+
+--#STEP: sp_DatabaseRestore regressions (#4475 to #4486)
+/* Each case records its failure and the rest still run. #4474 is the step above, and #4484 (long path lists) has its own step. */
+IF EXISTS (SELECT 1 FROM sys.databases WHERE name LIKE N'FRKReg%') OR EXISTS (SELECT 1 FROM sys.server_principals WHERE name LIKE N'FRKReg%')
+    THROW 51000, 'Restore regression fixture already exists.', 1;
+CREATE TABLE #Failures(Id int IDENTITY, Failure nvarchar(1000));
+CREATE TABLE #Folders(Name nvarchar(20), Path nvarchar(512));
+CREATE TABLE #LogsSkipped(Files int);
+GO
+CREATE PROCEDURE #DropDatabase @Name sysname AS
+IF DB_ID(@Name) IS NOT NULL
+BEGIN
+    DECLARE @Sql nvarchar(400) = N'DROP DATABASE ' + QUOTENAME(@Name) + N';';
+    EXEC(@Sql);
+END;
+GO
+DECLARE @Root nvarchar(512) = CONVERT(nvarchar(400), SERVERPROPERTY('InstanceDefaultDataPath')), @Separator nchar(1),
+        @File nvarchar(512), @File2 nvarchar(512), @Paths nvarchar(1100), @Sql nvarchar(max), @Definition nvarchar(max), @Actual nvarchar(1000),
+        @Full nvarchar(512), @Log nvarchar(512), @Shared nvarchar(512), @Mix nvarchar(512), @Diff nvarchar(512), @Stripe nvarchar(512),
+        @StripeDiff nvarchar(512), @Undo nvarchar(512), @Skip nvarchar(512), @Log1 nvarchar(512), @Log2 nvarchar(512), @DeleteBefore datetime = DATEADD(day, 1, GETDATE());
+SET @Separator = CASE WHEN CHARINDEX(N'/', @Root) > 0 THEN N'/' ELSE N'\' END;
+IF RIGHT(@Root, 1) <> @Separator SET @Root += @Separator;
+SET @Root += N'FRKReg_' + REPLACE(CONVERT(nvarchar(36), NEWID()), N'-', N'') + @Separator;
+INSERT #Folders SELECT v.Name, @Root + v.Name + @Separator
+FROM (VALUES(N'full'),(N'log'),(N'shared'),(N'mix'),(N'diff'),(N'stripe'),(N'stripediff'),(N'undo'),(N'skip'),(N'log1'),(N'log2')) AS v(Name);
+SET @Sql = N'';
+SELECT @Sql += N'EXEC master.dbo.xp_create_subdir N''' + REPLACE(Path, N'''', N'''''') + N''';' FROM #Folders;
+EXEC(@Sql);
+SELECT @Full = MAX(CASE Name WHEN N'full' THEN Path END), @Log = MAX(CASE Name WHEN N'log' THEN Path END), @Shared = MAX(CASE Name WHEN N'shared' THEN Path END),
+       @Mix = MAX(CASE Name WHEN N'mix' THEN Path END), @Diff = MAX(CASE Name WHEN N'diff' THEN Path END), @Stripe = MAX(CASE Name WHEN N'stripe' THEN Path END),
+       @StripeDiff = MAX(CASE Name WHEN N'stripediff' THEN Path END), @Undo = MAX(CASE Name WHEN N'undo' THEN Path END), @Skip = MAX(CASE Name WHEN N'skip' THEN Path END),
+       @Log1 = MAX(CASE Name WHEN N'log1' THEN Path END), @Log2 = MAX(CASE Name WHEN N'log2' THEN Path END)
+FROM #Folders;
+
+BEGIN TRY
+    /* Source backups. dbo.Proof's row count says which backups were restored. */
+    CREATE DATABASE FRKRegSource;
+    ALTER DATABASE FRKRegSource SET RECOVERY FULL;
+    SET @Sql = N'CREATE LOGIN [FRKReg a]]b] WITH PASSWORD=''' + CONVERT(nvarchar(36), NEWID()) + N''', CHECK_POLICY=OFF;
+        CREATE LOGIN [FRKRegPlain] WITH PASSWORD=''' + CONVERT(nvarchar(36), NEWID()) + N''', CHECK_POLICY=OFF;';
+    EXEC(@Sql);
+    EXEC FRKRegSource.sys.sp_executesql N'CREATE USER [FRKReg a]]b] FOR LOGIN [FRKReg a]]b]; CREATE USER FRKRegPlain FOR LOGIN FRKRegPlain;
+        CREATE TABLE dbo.Proof(Id int PRIMARY KEY); INSERT dbo.Proof VALUES(1);';
+    SET @File = @Mix + N'ZOLD_FRKRegSource_FULL_20250101_010000.bak';
+    BACKUP DATABASE FRKRegSource TO DISK = @File WITH INIT, COPY_ONLY;
+    SET @File = @Full + N'FRK_FRKRegSource_FULL_20260101_020000.bak';
+    BACKUP DATABASE FRKRegSource TO DISK = @File WITH INIT;
+    INSERT FRKRegSource.dbo.Proof VALUES(2);
+    SET @File = @Log + N'FRK_FRKRegSource_LOG_20260101_030000.trn';
+    SET @File2 = @Shared + N'FRK_FRKRegSource_LOG_20260101_030000.trn';
+    BACKUP LOG FRKRegSource TO DISK = @File MIRROR TO DISK = @File2 WITH INIT, FORMAT;
+    SET @File = @Mix + N'ANEW_FRKRegSource_FULL_20260101_033000.bak';
+    BACKUP DATABASE FRKRegSource TO DISK = @File WITH INIT, COPY_ONLY;
+    INSERT FRKRegSource.dbo.Proof VALUES(3);
+    SET @File = @Diff + N'ZOLD_FRKRegSource_DIFF_20260101_040000.bak';
+    BACKUP DATABASE FRKRegSource TO DISK = @File WITH INIT, DIFFERENTIAL;
+    INSERT FRKRegSource.dbo.Proof VALUES(4);
+    SET @File = @Diff + N'ANEW_FRKRegSource_DIFF_20260101_050000.bak';
+    BACKUP DATABASE FRKRegSource TO DISK = @File WITH INIT, DIFFERENTIAL;
+    SET @File = @Stripe + N'FRK_FRKRegSource_FULL_20260102_010000_1.bak';
+    SET @File2 = @Stripe + N'FRK_FRKRegSource_FULL_20260102_010000_2.bak';
+    BACKUP DATABASE FRKRegSource TO DISK = @File, DISK = @File2 WITH INIT;
+    INSERT FRKRegSource.dbo.Proof VALUES(5);
+    SET @File = @StripeDiff + N'FRK_FRKRegSource_DIFF_20260102_020000_1.bak';
+    SET @File2 = @StripeDiff + N'FRK_FRKRegSource_DIFF_20260102_020000_2.bak';
+    BACKUP DATABASE FRKRegSource TO DISK = @File, DISK = @File2 WITH INIT, DIFFERENTIAL;
+    SET @File = @Skip + N'FRK_FRKRegSource_FULL_20260103_010000.bak';
+    BACKUP DATABASE FRKRegSource TO DISK = @File WITH INIT;
+    INSERT FRKRegSource.dbo.Proof VALUES(6);
+    SET @File = @Log1 + N'FRK_FRKRegSource_LOG_20260103_020000_1.trn';
+    SET @File2 = @Log2 + N'FRK_FRKRegSource_LOG_20260103_020000_2.trn';
+    BACKUP LOG FRKRegSource TO DISK = @File, DISK = @File2 WITH INIT;
+    /* Another database's files in the shared log folder: a log from the same second, and something that isn't a .trn. */
+    CREATE DATABASE FRKRegOther;
+    ALTER DATABASE FRKRegOther SET RECOVERY FULL;
+    SET @File = @Shared + N'readme.txt';
+    BACKUP DATABASE FRKRegOther TO DISK = @File WITH INIT;
+    SET @File = @Shared + N'FRK_FRKRegOther_LOG_20260101_030000.trn';
+    BACKUP LOG FRKRegOther TO DISK = @File WITH INIT;
+    /* An existing database that has to survive calls with bad parameters. */
+    CREATE DATABASE FRKRegKeep;
+    EXEC FRKRegKeep.sys.sp_executesql N'CREATE TABLE dbo.Keep(Id int);';
+
+    /* Bad parameters: the right error, before the existing database is dropped or restored over. */
+    DECLARE @Issue nvarchar(10), @Parameters nvarchar(400), @Expected nvarchar(200);
+    DECLARE Rejections CURSOR LOCAL STATIC FOR
+    SELECT v.Issue, v.Parameters, v.Expected FROM (VALUES
+        (N'#4475', N'@Database=N''FRKRegSource'', @ExistingDBAction=3, @StopAt=N''2026-06-01 0100''', N'@StopAt parameter is incorrect%'),
+        (N'#4475', N'@Database=N''FRKRegSource'', @ExistingDBAction=3, @StopAt=N''20261341010000''', N'@StopAt is not a valid datetime%'),
+        (N'#4476', N'@Database=N''FRKRegSource'', @ExistingDBAction=3, @MaxTransferSize=6400', N'@MaxTransferSize has to be a multiple of 65536%'),
+        (N'#4476', N'@Database=N''FRKRegSource'', @ExistingDBAction=3, @MaxTransferSize=8388608', N'@MaxTransferSize can not be greater than 4194304%'),
+        (N'#4476', N'@Database=N''FRKRegSource'', @ExistingDBAction=3, @BlockSize=1000', N'Supported values for @BlockSize%'),
+        (N'#4482', N'@Database=N''FRKRegMissing'', @ExistingDBAction=3', N'No backups for "FRKRegMissing" found in%'),
+        (N'#4483', N'@Database=N''FRKRegSource'', @ExistingDBAction=3, @ContinueLogs=1', N'@ExistingDBAction = 3 %')
+    ) AS v(Issue, Parameters, Expected);
+    OPEN Rejections;
+    FETCH NEXT FROM Rejections INTO @Issue, @Parameters, @Expected;
+    WHILE @@FETCH_STATUS = 0
+    BEGIN
+        SET @Actual = N'(no error)';
+        SET @Sql = N'EXEC dbo.sp_DatabaseRestore ' + @Parameters + N', @RestoreDatabaseName=N''FRKRegKeep'', @BackupPathFull=@Full,
+            @BackupPathLog=@Log, @SimpleFolderEnumeration=1, @RunRecovery=1;';
+        BEGIN TRY
+            EXEC sys.sp_executesql @Sql, N'@Full nvarchar(512), @Log nvarchar(512)', @Full, @Log;
+        END TRY
+        BEGIN CATCH
+            SET @Actual = ERROR_MESSAGE();
+        END CATCH;
+        IF @Actual NOT LIKE @Expected
+            INSERT #Failures VALUES(@Issue + N' ' + @Parameters + N' returned: ' + LEFT(@Actual, 300));
+        /* CASE, because OBJECT_ID raises an error for a database left in the middle of a restore */
+        IF CASE WHEN DATABASEPROPERTYEX(N'FRKRegKeep', 'Status') = N'ONLINE' THEN OBJECT_ID(N'FRKRegKeep.dbo.Keep') END IS NULL
+        BEGIN
+            INSERT #Failures VALUES(@Issue + N' ' + @Parameters + N' lost the existing database.');
+            EXEC #DropDatabase N'FRKRegKeep';
+            CREATE DATABASE FRKRegKeep;
+            EXEC FRKRegKeep.sys.sp_executesql N'CREATE TABLE dbo.Keep(Id int);';
+        END;
+        FETCH NEXT FROM Rejections INTO @Issue, @Parameters, @Expected;
+    END;
+
+    BEGIN TRY /* #4477: @RestoreDiff = 1 without a differential path still restores the logs */
+        EXEC dbo.sp_DatabaseRestore @Database=N'FRKRegSource', @RestoreDatabaseName=N'FRKRegTarget', @BackupPathFull=@Full, @BackupPathLog=@Log,
+            @SimpleFolderEnumeration=1, @RestoreDiff=1, @RunRecovery=1;
+        IF (SELECT COUNT(*) FROM FRKRegTarget.dbo.Proof) <> 2 THROW 51000, 'the log backup was not restored.', 1;
+    END TRY
+    BEGIN CATCH INSERT #Failures VALUES(N'#4477 ' + LEFT(ERROR_MESSAGE(), 500)); END CATCH;
+    EXEC #DropDatabase N'FRKRegTarget';
+
+    BEGIN TRY /* #4478: other files in the log folder are ignored */
+        EXEC dbo.sp_DatabaseRestore @Database=N'FRKRegSource', @RestoreDatabaseName=N'FRKRegTarget', @BackupPathFull=@Full, @BackupPathLog=@Shared,
+            @SimpleFolderEnumeration=1, @RunRecovery=1;
+        IF (SELECT COUNT(*) FROM FRKRegTarget.dbo.Proof) <> 2 THROW 51000, 'the log backup in the shared folder was not restored.', 1;
+    END TRY
+    BEGIN CATCH INSERT #Failures VALUES(N'#4478 ' + LEFT(ERROR_MESSAGE(), 500)); END CATCH;
+    EXEC #DropDatabase N'FRKRegTarget';
+
+    BEGIN TRY /* #4479: the newest full wins, even when an older one sorts later by name */
+        EXEC dbo.sp_DatabaseRestore @Database=N'FRKRegSource', @RestoreDatabaseName=N'FRKRegTarget', @BackupPathFull=@Mix,
+            @SimpleFolderEnumeration=1, @RunRecovery=1;
+        IF (SELECT COUNT(*) FROM FRKRegTarget.dbo.Proof) <> 2 THROW 51000, 'an older full backup was restored.', 1;
+    END TRY
+    BEGIN CATCH INSERT #Failures VALUES(N'#4479 ' + LEFT(ERROR_MESSAGE(), 500)); END CATCH;
+    EXEC #DropDatabase N'FRKRegTarget';
+
+    BEGIN TRY /* #4479: same for differentials */
+        EXEC dbo.sp_DatabaseRestore @Database=N'FRKRegSource', @RestoreDatabaseName=N'FRKRegTarget', @BackupPathFull=@Full, @BackupPathDiff=@Diff,
+            @SimpleFolderEnumeration=1, @RestoreDiff=1, @RunRecovery=1;
+        IF (SELECT COUNT(*) FROM FRKRegTarget.dbo.Proof) <> 4 THROW 51000, 'an older differential backup was restored.', 1;
+    END TRY
+    BEGIN CATCH INSERT #Failures VALUES(N'#4479 ' + LEFT(ERROR_MESSAGE(), 500)); END CATCH;
+    EXEC #DropDatabase N'FRKRegTarget';
+
+    BEGIN TRY /* #4480: standby mode with a striped full, then with a striped full and differential */
+        EXEC dbo.sp_DatabaseRestore @Database=N'FRKRegSource', @RestoreDatabaseName=N'FRKRegTarget', @BackupPathFull=@Stripe,
+            @SimpleFolderEnumeration=1, @StandbyMode=1, @StandbyUndoPath=@Undo;
+        IF NOT EXISTS (SELECT 1 FROM sys.databases WHERE name=N'FRKRegTarget' AND is_in_standby=1) THROW 51000, 'the striped full is not in standby.', 1;
+        EXEC #DropDatabase N'FRKRegTarget';
+        EXEC dbo.sp_DatabaseRestore @Database=N'FRKRegSource', @RestoreDatabaseName=N'FRKRegTarget', @BackupPathFull=@Stripe, @BackupPathDiff=@StripeDiff,
+            @SimpleFolderEnumeration=1, @RestoreDiff=1, @StandbyMode=1, @StandbyUndoPath=@Undo;
+        IF NOT EXISTS (SELECT 1 FROM sys.databases WHERE name=N'FRKRegTarget' AND is_in_standby=1) THROW 51000, 'the striped differential is not in standby.', 1;
+        IF (SELECT COUNT(*) FROM FRKRegTarget.dbo.Proof) <> 5 THROW 51000, 'the striped differential was not restored.', 1;
+    END TRY
+    BEGIN CATCH INSERT #Failures VALUES(N'#4480 ' + LEFT(ERROR_MESSAGE(), 500)); END CATCH;
+    EXEC #DropDatabase N'FRKRegTarget';
+
+    BEGIN TRY /* #4481: installed in a database whose name needs quoting */
+        SELECT @Definition = REPLACE(definition, N'ALTER PROCEDURE', N'CREATE PROCEDURE') FROM sys.sql_modules WHERE object_id = OBJECT_ID(N'dbo.sp_DatabaseRestore');
+        CREATE DATABASE [FRKReg-Tools ]]雪];
+        EXEC [FRKReg-Tools ]]雪].sys.sp_executesql N'CREATE PROCEDURE dbo.CommandExecute AS RETURN 0;';
+        EXEC [FRKReg-Tools ]]雪].sys.sp_executesql @Definition;
+        EXEC [FRKReg-Tools ]]雪].dbo.sp_DatabaseRestore @Database=N'FRKRegSource', @RestoreDatabaseName=N'FRKRegTarget', @BackupPathFull=@Full,
+            @SimpleFolderEnumeration=1, @Execute='N';
+    END TRY
+    BEGIN CATCH INSERT #Failures VALUES(N'#4481 ' + LEFT(ERROR_MESSAGE(), 500)); END CATCH;
+
+    BEGIN TRY /* #4485: @SkipBackupsAlreadyInMsdb works with more than one log path. A copy of the procedure records what it skipped. */
+        SET @Paths = @Log1 + N',' + @Log2;
+        EXEC dbo.sp_DatabaseRestore @Database=N'FRKRegSource', @RestoreDatabaseName=N'FRKRegTarget', @BackupPathFull=@Skip, @BackupPathLog=@Paths,
+            @SimpleFolderEnumeration=1;
+        INSERT FRKRegSource.dbo.Proof VALUES(7);
+        SET @File = @Log1 + N'FRK_FRKRegSource_LOG_20260103_030000_1.trn';
+        SET @File2 = @Log2 + N'FRK_FRKRegSource_LOG_20260103_030000_2.trn';
+        BACKUP LOG FRKRegSource TO DISK = @File, DISK = @File2 WITH INIT;
+        IF CHARINDEX(N'SET @LogsSkipped = @@ROWCOUNT;', @Definition) = 0 THROW 51000, 'cannot find where the procedure counts skipped logs.', 1;
+        SET @Sql = REPLACE(REPLACE(@Definition, N'SET @LogsSkipped = @@ROWCOUNT;', N'SET @LogsSkipped = @@ROWCOUNT; INSERT #LogsSkipped VALUES(@LogsSkipped);'),
+            N'CREATE PROCEDURE', N'ALTER PROCEDURE');
+        EXEC [FRKReg-Tools ]]雪].sys.sp_executesql @Sql;
+        EXEC [FRKReg-Tools ]]雪].dbo.sp_DatabaseRestore @Database=N'FRKRegSource', @RestoreDatabaseName=N'FRKRegTarget', @BackupPathLog=@Paths,
+            @SimpleFolderEnumeration=1, @ContinueLogs=1, @SkipBackupsAlreadyInMsdb=1, @Execute='N';
+        IF NOT EXISTS (SELECT 1 FROM #LogsSkipped WHERE Files = 2) THROW 51000, 'the two restored log files were not skipped.', 1;
+        EXEC dbo.sp_DatabaseRestore @Database=N'FRKRegSource', @RestoreDatabaseName=N'FRKRegTarget', @BackupPathLog=@Paths,
+            @SimpleFolderEnumeration=1, @ContinueLogs=1, @SkipBackupsAlreadyInMsdb=1, @RunRecovery=1;
+        IF (SELECT COUNT(*) FROM FRKRegTarget.dbo.Proof) <> 7 THROW 51000, 'the new log backup was not restored.', 1;
+    END TRY
+    BEGIN CATCH INSERT #Failures VALUES(N'#4485 ' + LEFT(ERROR_MESSAGE(), 500)); END CATCH;
+    EXEC #DropDatabase N'FRKRegTarget';
+
+    BEGIN TRY /* #4486: orphaned users, one with a right bracket in its name, get their login's sid */
+        SET @Sql = N'DROP LOGIN [FRKReg a]]b]; DROP LOGIN FRKRegPlain;
+            CREATE LOGIN [FRKReg a]]b] WITH PASSWORD=''' + CONVERT(nvarchar(36), NEWID()) + N''', CHECK_POLICY=OFF;
+            CREATE LOGIN [FRKRegPlain] WITH PASSWORD=''' + CONVERT(nvarchar(36), NEWID()) + N''', CHECK_POLICY=OFF;';
+        EXEC(@Sql);
+        IF EXISTS (SELECT 1 FROM FRKRegSource.sys.database_principals u JOIN sys.server_principals l ON l.sid = u.sid WHERE l.name LIKE N'FRKReg%')
+            THROW 51000, 'fixture users are not orphaned.', 1;
+        EXEC dbo.sp_DatabaseRestore @Database=N'FRKRegSource', @RestoreDatabaseName=N'FRKRegTarget', @BackupPathFull=@Full,
+            @SimpleFolderEnumeration=1, @RunRecovery=1, @FixOrphanUsers=1;
+        IF (SELECT COUNT(*) FROM FRKRegTarget.sys.database_principals u JOIN sys.server_principals l
+            ON l.sid = u.sid AND l.name = u.name COLLATE DATABASE_DEFAULT WHERE l.name LIKE N'FRKReg%') <> 2
+            THROW 51000, 'orphaned users were not matched to their logins.', 1;
+    END TRY
+    BEGIN CATCH INSERT #Failures VALUES(N'#4486 ' + LEFT(ERROR_MESSAGE(), 500)); END CATCH;
+END TRY
+BEGIN CATCH
+    INSERT #Failures VALUES(N'Fixture: ' + LEFT(ERROR_MESSAGE(), 500));
+END CATCH;
+
+EXEC #DropDatabase N'FRKRegTarget';
+EXEC #DropDatabase N'FRKRegKeep';
+EXEC #DropDatabase N'FRKRegOther';
+EXEC #DropDatabase N'FRKRegSource';
+EXEC #DropDatabase N'FRKReg-Tools ]雪';
+IF SUSER_ID(N'FRKReg a]b') IS NOT NULL DROP LOGIN [FRKReg a]]b];
+IF SUSER_ID(N'FRKRegPlain') IS NOT NULL DROP LOGIN FRKRegPlain;
+SET @Sql = N'';
+SELECT @Sql += N'EXEC master.dbo.xp_delete_file 0, N''' + REPLACE(Path, N'''', N'''''') + N''', N''' + e.Extension + N''', @DeleteBefore;'
+FROM #Folders CROSS JOIN (VALUES(N'bak'),(N'trn'),(N'txt')) AS e(Extension);
+EXEC sys.sp_executesql @Sql, N'@DeleteBefore datetime', @DeleteBefore;
+
+/* One error per failure, because sqlcmd cuts long messages. */
+DECLARE @Id int = 1, @Failure nvarchar(1000);
+WHILE @Id <= (SELECT MAX(Id) FROM #Failures)
+BEGIN
+    SELECT @Failure = Failure FROM #Failures WHERE Id = @Id;
+    RAISERROR(N'%s', 16, 1, @Failure);
+    SET @Id += 1;
+END;
+
 --#STEP: sp_BlitzPlanCompare help
 EXEC dbo.sp_BlitzPlanCompare @Help = 1;
 
