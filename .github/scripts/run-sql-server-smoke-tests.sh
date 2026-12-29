@@ -272,6 +272,39 @@ run_quoted_output_step() {
   return "$status"
 }
 
+run_long_restore_step() {
+  local status=0 log="$WORK_DIR/long-restore.log" script="$WORK_DIR/long-restore.sql"
+  run_file "$1" > "$log" 2>&1 || status=$?
+  cat "$log"
+  # Run what @Execute = 'N' printed: a cut-off command or file name can't restore.
+  if [[ "$status" -eq 0 ]]; then
+    awk '/^FRK_PRINTED_SCRIPT_BEGIN/ { on = 1; next } /^FRK_PRINTED_SCRIPT_END/ { on = 0 } on' "$log" > "$script"
+    if [[ "$(wc -c < "$script")" -le 4000 ]]; then
+      echo "The printed restore script is missing or too short to test."
+      status=1
+    else
+      run_file "$script" || status=1
+      run_query "IF NOT EXISTS (SELECT 1 FROM sys.databases WHERE name = N'FRKLongPathRestored' AND state_desc = N'ONLINE')
+        THROW 51000, 'The printed restore script did not restore the database.', 1;" || status=1
+    fi
+  fi
+  run_query "SET NOCOUNT ON;
+    IF DB_ID(N'FRKLongPathRestored') IS NOT NULL DROP DATABASE FRKLongPathRestored;
+    IF DB_ID(N'FRKLongPathSource') IS NOT NULL DROP DATABASE FRKLongPathSource;
+    DECLARE @Folder nvarchar(260), @DeleteBefore datetime = DATEADD(day, 1, GETDATE());
+    DECLARE Folders CURSOR LOCAL STATIC FOR
+      SELECT DISTINCT LEFT(m.physical_device_name, CHARINDEX(N'FRKLongPathSource_FULL', m.physical_device_name) - 1)
+      FROM msdb.dbo.backupset b JOIN msdb.dbo.backupmediafamily m ON m.media_set_id = b.media_set_id
+      WHERE b.database_name = N'FRKLongPathSource' AND m.physical_device_name LIKE N'%FRKLongPathSource[_]FULL%';
+    OPEN Folders; FETCH NEXT FROM Folders INTO @Folder;
+    WHILE @@FETCH_STATUS = 0
+    BEGIN
+      EXEC master.dbo.xp_delete_file 0, @Folder, N'bak', @DeleteBefore;
+      FETCH NEXT FROM Folders INTO @Folder;
+    END;" || status=1
+  return "$status"
+}
+
 run_step() {
   if [[ "$2" == 'sp_BlitzLock parses a real system_health ring-buffer deadlock' ]]; then
     SQLCMDSERVER="$SQLCMDSERVER" SQLCMDUSER="$SQLCMDUSER" SQLCMD="$SQLCMD" \
@@ -300,6 +333,8 @@ run_step() {
       cat "$results"
       return 1
     fi
+  elif [[ "$2" == 'sp_DatabaseRestore path lists and printed commands over 4,000 characters' ]]; then
+    run_long_restore_step "$1"
   elif [[ "$2" == 'sp_BlitzFirst multi-server deltas and in-place upgrades' ]]; then
     run_delta_step "$1"
   elif [[ "$2" == 'sp_BlitzAnalysis defaults and isolates output schemas' ]]; then
