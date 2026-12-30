@@ -4328,7 +4328,9 @@ BEGIN
 			SET @ColumnList = LEFT(@ColumnList, LEN(@ColumnList) - 1);
 			SET @ColumnListWithApostrophes = LEFT(@ColumnListWithApostrophes, LEN(@ColumnListWithApostrophes) - 1);
 
-			SET @dsql = N'USE ' + QUOTENAME(@DatabaseName) + N'; 
+			/* PIVOT repeats the details expression for every column. With a lot of columns that is too much
+			   for SQL Server (error 8632), so save the details in a temp table first. */
+			DECLARE @PivotSQL NVARCHAR(MAX) = N'
 				SELECT partition_number, '
 				+ CASE WHEN @ShowPartitionRanges = 1 THEN N' COALESCE(range_start_op + '' '' + range_start + '' '', '''') + COALESCE(range_end_op + '' '' + range_end, '''') AS partition_range, ' ELSE N' ' END
 				+ N' row_group_id, total_rows, deleted_rows, ' 
@@ -4346,7 +4348,13 @@ BEGIN
 							WHEN format_type IS NULL THEN CAST(range_end_value AS NVARCHAR(4000))
 							ELSE CONVERT(NVARCHAR(4000), range_end_value, format_type) END range_end' ELSE N' ' END + N',
                         state_desc, trim_reason_desc, transition_to_compressed_state_desc, has_vertipaq_optimization
-					FROM (
+					FROM #ColumnstoreDetails' + CASE WHEN @ShowPartitionRanges = 1 THEN N'
+				) AS x' ELSE N' AS x' END + N'
+				PIVOT (MAX(details) FOR column_name IN ( ' + @ColumnList + N')) AS pivot1
+				ORDER BY partition_number, row_group_id;';
+
+			/* Without hash joins this is slow on tables with a lot of row groups. */
+			SET @dsql = CAST(N'USE ' AS NVARCHAR(MAX)) + QUOTENAME(@DatabaseName) + N'; 
 						SELECT c.name AS column_name, p.partition_number, rg.row_group_id, rg.total_rows, rg.deleted_rows,
                             phys.state_desc, phys.trim_reason_desc, phys.transition_to_compressed_state_desc, phys.has_vertipaq_optimization,
 							details = COALESCE(CASE
@@ -4426,27 +4434,24 @@ BEGIN
 							prvs.value range_start_value,
 							CASE WHEN pf.boundary_value_on_right = 0 THEN ''<='' ELSE ''<'' END range_end_op,
 							prve.value range_end_value ' ELSE N' ' END + N'
+						INTO #ColumnstoreDetails
 						FROM ' + QUOTENAME(@DatabaseName) + N'.sys.column_store_row_groups rg 
 						INNER JOIN ' + QUOTENAME(@DatabaseName) + N'.sys.columns c ON rg.object_id = c.object_id
 						INNER JOIN ' + QUOTENAME(@DatabaseName) + N'.sys.partitions p ON rg.object_id = p.object_id AND rg.partition_number = p.partition_number
 						INNER JOIN ' + QUOTENAME(@DatabaseName) + N'.sys.index_columns ic on ic.column_id = c.column_id AND ic.object_id = c.object_id AND ic.index_id = p.index_id 
-                        LEFT OUTER JOIN ' + QUOTENAME(@DatabaseName) + N'.sys.dm_db_column_store_row_group_physical_stats phys ON rg.row_group_id = phys.row_group_id AND rg.object_id = phys.object_id AND rg.partition_number = phys.partition_number AND rg.index_id = phys.index_id ' + CASE WHEN @ShowPartitionRanges = 1 THEN N' 
+                        LEFT OUTER HASH JOIN ' + QUOTENAME(@DatabaseName) + N'.sys.dm_db_column_store_row_group_physical_stats phys ON rg.row_group_id = phys.row_group_id AND rg.object_id = phys.object_id AND rg.partition_number = phys.partition_number AND rg.index_id = phys.index_id ' + CASE WHEN @ShowPartitionRanges = 1 THEN N' 
 						LEFT OUTER JOIN ' + QUOTENAME(@DatabaseName) + N'.sys.indexes i ON i.object_id = rg.object_id AND i.index_id = rg.index_id
 						LEFT OUTER JOIN ' + QUOTENAME(@DatabaseName) + N'.sys.partition_schemes ps ON ps.data_space_id = i.data_space_id
 						LEFT OUTER JOIN ' + QUOTENAME(@DatabaseName) + N'.sys.partition_functions pf ON pf.function_id = ps.function_id
 						LEFT OUTER JOIN ' + QUOTENAME(@DatabaseName) + N'.sys.partition_parameters pp ON pp.function_id = pf.function_id
 						LEFT OUTER JOIN ' + QUOTENAME(@DatabaseName) + N'.sys.partition_range_values prvs ON prvs.function_id = pf.function_id AND prvs.boundary_id = p.partition_number - 1
 						LEFT OUTER JOIN ' + QUOTENAME(@DatabaseName) + N'.sys.partition_range_values prve ON prve.function_id = pf.function_id AND prve.boundary_id = p.partition_number ' ELSE N' ' END 
-						+ N' LEFT OUTER JOIN ' + QUOTENAME(@DatabaseName) + N'.sys.column_store_segments seg ON p.partition_id = seg.partition_id AND ic.index_column_id = seg.column_id AND rg.row_group_id = seg.segment_id
-                        LEFT OUTER JOIN ' + QUOTENAME(@DatabaseName) + N'.sys.column_store_dictionaries d ON p.hobt_id = d.hobt_id AND ic.index_column_id = d.column_id AND seg.secondary_dictionary_id = d.dictionary_id
+						+ N' LEFT OUTER HASH JOIN ' + QUOTENAME(@DatabaseName) + N'.sys.column_store_segments seg ON p.partition_id = seg.partition_id AND ic.index_column_id = seg.column_id AND rg.row_group_id = seg.segment_id
+                        LEFT OUTER HASH JOIN ' + QUOTENAME(@DatabaseName) + N'.sys.column_store_dictionaries d ON p.hobt_id = d.hobt_id AND ic.index_column_id = d.column_id AND seg.secondary_dictionary_id = d.dictionary_id
 						WHERE rg.object_id = @ObjectID
 						AND rg.state IN (1, 2, 3)
-						AND c.name IN ( ' + @ColumnListWithApostrophes + N')' 
-						+ CASE WHEN @ShowPartitionRanges = 1 THEN N'
-					) AS y ' ELSE N' ' END + N'
-				) AS x
-				PIVOT (MAX(details) FOR column_name IN ( ' + @ColumnList + N')) AS pivot1
-				ORDER BY partition_number, row_group_id;';
+						AND c.name IN ( ' + @ColumnListWithApostrophes + N');
+				' + @PivotSQL;
  
 			IF @Debug = 1
 				BEGIN

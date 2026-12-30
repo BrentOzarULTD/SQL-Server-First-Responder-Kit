@@ -325,6 +325,21 @@ EXEC master.dbo.sp_BlitzIndex @DatabaseName = N'FRKSmokeTest', @TableName = N'FK
     @SkipStatistics = 1;
 ROLLBACK TRANSACTION;
 
+--#STEP: sp_BlitzIndex wide columnstore table
+/* Only a table with a lot of columns can hit the expression services limit. */
+USE FRKSmokeTest;
+BEGIN TRANSACTION;
+DECLARE @Columns nvarchar(max) = N'';
+SELECT TOP (600) @Columns += N', c' + CAST(ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS nvarchar(10)) + N' int'
+FROM sys.all_columns;
+EXEC (N'CREATE TABLE dbo.WideColumnstore (Id int NOT NULL' + @Columns + N');');
+INSERT dbo.WideColumnstore (Id) VALUES (1);
+CREATE CLUSTERED COLUMNSTORE INDEX CCI_WideColumnstore ON dbo.WideColumnstore;
+
+EXEC master.dbo.sp_BlitzIndex @DatabaseName = N'FRKSmokeTest', @TableName = N'WideColumnstore',
+    @ShowColumnstoreOnly = 1;
+ROLLBACK TRANSACTION;
+
 --#STEP: sp_BlitzIndex all databases
 EXEC dbo.sp_BlitzIndex @GetAllDatabases = 1, @Mode = 0;
 
